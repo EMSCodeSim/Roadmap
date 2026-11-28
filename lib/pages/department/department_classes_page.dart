@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 52080)
+Total output lines: 4084
+
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
@@ -1877,227 +1880,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
             actions: [
               TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
               FilledButton(
-                onPressed: end == null || overAllocated || invalidCeIncrement || (activeRequiredFields.contains('DESCRIPTION') && narrative.text.trim().isEmpty)
-                    ? null
-                    : () {
-                        final ceCredits = <String, double>{
-                          for (final entry in ceControllers.entries)
-                            if (entry.key.trim().isNotEmpty)
-                              entry.key: (double.tryParse(entry.value.text.trim()) ?? 0).clamp(0, 24),
-                        };
-
-                        final creditHours = roundedElapsedMinutes == null ? 0.0 : (roundedElapsedMinutes / 60.0);
-
-                        Navigator.pop(dialogContext, <String, dynamic>{
-                          'startsAt': start,
-                          'endsAt': end,
-                          'notes': narrative.text.trim(),
-                          'location': station.text.trim(),
-                          'station': station.text.trim(),
-                          'shift': shift,
-                          'trainingCategory': trainingCategory,
-                          'trainingSheetTemplateId': selectedTemplateId,
-                          'creditHours': creditHours,
-                          'ceCredits': ceCredits,
-                        });
-                      },
-                child: const Text('Save'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-
-    try {
-      if (result == null || !mounted) return false;
-      setState(() { _busy = true; _error = null; });
-
-      final saved = await _api.updateTrainingSheetDocumentation(
-        d.id,
-        startsAt: (result['startsAt'] as DateTime),
-        endsAt: (result['endsAt'] as DateTime?),
-        notes: (result['notes'] as String? ?? ''),
-        location: (result['location'] as String? ?? ''),
-        station: (result['station'] as String? ?? ''),
-        shift: (result['shift'] as String? ?? ''),
-        trainingCategory: (result['trainingCategory'] as String? ?? ''),
-        trainingSheetTemplateId: (result['trainingSheetTemplateId'] as String? ?? ''),
-        creditHours: (result['creditHours'] as num?)?.toDouble() ?? 0,
-        ceCredits: ((result['ceCredits'] as Map?)?.map(
-              (key, value) => MapEntry(key.toString(), (value as num).toDouble()),
-            )) ??
-            const <String, double>{},
-      );
-
-      if (!mounted) return false;
-      _setDetail(saved);
-      return true;
-    } catch (error) {
-      debugPrint('Failed to update training documentation: $error');
-      if (mounted) setState(() => _error = 'Unable to save training documentation: $error');
-      return false;
-    } finally {
-      for (final controller in ceControllers.values) { controller.dispose(); }
-      narrative.dispose();
-      station.dispose();
-      hours.dispose();
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _closeAndApproveTraining() async {
-    final detail = _detail;
-    if (detail == null || _busy || detail.status == 'COMPLETE') return;
-    setState(() { _busy = true; _error = null; });
-    try {
-      _setDetail(await _api.approveTrainingSheet(detail.id));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Training sheet approved and closed.')),
-        );
-      }
-    } catch (error) {
-      debugPrint('Failed to approve training sheet: $error');
-      if (mounted) setState(() => _error = 'Unable to approve training sheet: $error');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _approveTrainingSheet() async {
-    final ok = await showDialog<bool>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('Approve training sheet?'),
-            content: const Text('This will close the training sheet and queue it for RMS processing.'),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
-              FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Approve')),
-            ],
-          ),
-        ) ??
-        false;
-    if (!ok || !mounted) return;
-    await _closeAndApproveTraining();
-  }
-
-  Future<void> _markRmsEntered() async {
-    final detail = _detail;
-    if (detail == null || _busy) return;
-
-    final reference = TextEditingController();
-    final note = TextEditingController();
-    final result = await showDialog<(String, String)>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Mark as entered into RMS'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: reference,
-              decoration: const InputDecoration(
-                labelText: 'Reference (optional)',
-                hintText: 'RMS incident / record number',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: note,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Note (optional)',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, (reference.text.trim(), note.text.trim())),
-            child: const Text('Mark Entered'),
-          ),
-        ],
-      ),
-    );
-    reference.dispose();
-    note.dispose();
-    if (result == null || !mounted) return;
-
-    setState(() { _busy = true; _error = null; });
-    try {
-      _setDetail(
-        await _api.markTrainingSheetEnteredIntoRms(
-          detail.id,
-          reference: result.$1,
-          note: result.$2,
-        ),
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('RMS entry recorded.')),
-        );
-      }
-    } on ResponderRoadmapApiException catch (e) {
-      debugPrint('Failed to mark RMS entered: ${e.message}');
-      if (mounted) setState(() => _error = e.message);
-    } catch (error) {
-      debugPrint('Failed to mark RMS entered: $error');
-      if (mounted) setState(() => _error = 'Unable to mark as entered: $error');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _reviewPendingSkillSync() async {
-    final detail = _detail;
-    if (detail == null || _busy) return;
-
-    int pending = 0;
-    int conflicts = 0;
-    try {
-      pending = await _api.pendingSkillMutationCountForClass(detail.id);
-      conflicts = await _api.pendingSkillConflictCountForClass(detail.id);
-    } catch (error) {
-      debugPrint('Failed to load pending sync counts: $error');
-    }
-
-    if (!mounted) return;
-    final action = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Pending skill sync'),
-        content: Text(
-          pending == 0
-              ? 'No pending offline skill submissions were found for this training sheet.'
-              : 'There are $pending pending skill submission batch(es) for this training sheet.'
-                  '${conflicts > 0 ? "\n\n$conflicts batch(es) have conflicts and need review." : ""}',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, 'close'), child: const Text('Close')),
-          if (pending > 0)
-            FilledButton.tonal(
-              onPressed: () => Navigator.pop(dialogContext, 'retry'),
-              child: const Text('Retry sync'),
-            ),
-        ],
-      ),
-    );
-
-    if (action != 'retry' || !mounted) return;
-    setState(() { _busy = true; _error = null; });
-    try {
-      await _api.retryPendingClassMutations();
-      _setDetail(await _api.getClass(detail.id));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Retry started for pending submissions.')),
-        );
-      }
-    } catch (error) {
-      debugPrint('Failed to retry pending class mutations: $error');
-      if (mounted) setState(() => _error = 'Unable to retry pending sync: $error');
+              …2080 tokens truncated…nc: $error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -2280,7 +2063,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
       // Keep the form anchored near the printable top edge. A bounded header is
       // important here: a max-height Column can reserve excess vertical space
       // in native print previews and push the whole form down the page.
-      margin: const pw.EdgeInsets.fromLTRB(28, 12, 28, 22),
+      margin: const pw.EdgeInsets.fromLTRB(36, 28, 36, 30),
       header: (context) => pw.Column(
         mainAxisSize: pw.MainAxisSize.min,
         crossAxisAlignment: pw.CrossAxisAlignment.stretch,
@@ -2385,8 +2168,10 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
         final studentBatch = studentBatches[batchIndex];
         final isLastBatch = batchIndex == studentBatches.length - 1;
         document.addPage(pw.MultiPage(
-          pageFormat: PdfPageFormat.letter.landscape,
-          margin: const pw.EdgeInsets.fromLTRB(28, 12, 28, 22),
+          // Portrait output is intentional. Some AirPrint drivers do not honor
+          // per-page landscape orientation and crop the student-result columns.
+          pageFormat: PdfPageFormat.letter,
+          margin: const pw.EdgeInsets.fromLTRB(36, 28, 36, 30),
           header: (context) => pw.Column(
             mainAxisSize: pw.MainAxisSize.min,
             crossAxisAlignment: pw.CrossAxisAlignment.stretch,
@@ -2405,8 +2190,11 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
               pw.Text(
                 studentBatch.isEmpty
                     ? 'TRAINING SHEET - CHECKLIST RESULTS'
-                    : 'TRAINING SHEET - CHECKLIST RESULTS: '
-                        'STUDENTS ${studentBatch.first + 1}-${studentBatch.last + 1}',
+                    : studentBatch.length == 1
+                        ? 'TRAINING SHEET - CHECKLIST RESULTS: '
+                            'STUDENT ${studentBatch.first + 1}'
+                        : 'TRAINING SHEET - CHECKLIST RESULTS: '
+                            'STUDENTS ${studentBatch.first + 1}-${studentBatch.last + 1}',
                 textAlign: pw.TextAlign.center,
                 style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold),
               ),
@@ -2419,6 +2207,31 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
             style: const pw.TextStyle(fontSize: 8),
           ),
           build: (context) => [
+            if (studentBatch.isNotEmpty) ...[
+              heading('Students on this checklist page'),
+              pw.Container(
+                width: double.infinity,
+                padding: const pw.EdgeInsets.all(6),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border.all(color: PdfColors.grey800, width: .5),
+                ),
+                child: pw.Wrap(
+                  spacing: 14,
+                  runSpacing: 4,
+                  children: [
+                    for (final studentIndex in studentBatch)
+                      pw.Text(
+                        pdfText(
+                          'Student ${studentIndex + 1}: '
+                          '${detail.roster[studentIndex].name}',
+                        ),
+                        style: const pw.TextStyle(fontSize: 8),
+                      ),
+                  ],
+                ),
+              ),
+              pw.SizedBox(height: 8),
+            ],
             table(
               [
                 '#',
@@ -2443,9 +2256,9 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
               }).toList(),
               widths: <int, pw.TableColumnWidth>{
                 0: const pw.FixedColumnWidth(24),
-                1: const pw.FlexColumnWidth(4.5),
+                1: const pw.FlexColumnWidth(4),
                 for (var i = 0; i < studentBatch.length; i++)
-                  i + 2: const pw.FlexColumnWidth(.85),
+                  i + 2: const pw.FlexColumnWidth(1),
               },
             ),
             pw.SizedBox(height: 5),
