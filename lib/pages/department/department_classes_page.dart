@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 52851)
-Total output lines: 4144
-
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
@@ -1880,7 +1877,129 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
             actions: [
               TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
               FilledButton(
-              …2851 tokens truncated…ncident number',
+                onPressed: end == null || overAllocated || invalidCeIncrement || (activeRequiredFields.contains('DESCRIPTION') && narrative.text.trim().isEmpty)
+                    ? null
+                    : () {
+                        final ceCredits = <String, double>{
+                          for (final entry in ceControllers.entries)
+                            if (entry.key.trim().isNotEmpty)
+                              entry.key: (double.tryParse(entry.value.text.trim()) ?? 0).clamp(0, 24),
+                        };
+
+                        final creditHours = roundedElapsedMinutes == null ? 0.0 : (roundedElapsedMinutes / 60.0);
+
+                        Navigator.pop(dialogContext, <String, dynamic>{
+                          'startsAt': start,
+                          'endsAt': end,
+                          'notes': narrative.text.trim(),
+                          'location': station.text.trim(),
+                          'station': station.text.trim(),
+                          'shift': shift,
+                          'trainingCategory': trainingCategory,
+                          'trainingSheetTemplateId': selectedTemplateId,
+                          'creditHours': creditHours,
+                          'ceCredits': ceCredits,
+                        });
+                      },
+                child: const Text('Save'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    try {
+      if (result == null || !mounted) return false;
+      setState(() { _busy = true; _error = null; });
+
+      final saved = await _api.updateTrainingSheetDocumentation(
+        d.id,
+        startsAt: (result['startsAt'] as DateTime),
+        endsAt: (result['endsAt'] as DateTime?),
+        notes: (result['notes'] as String? ?? ''),
+        location: (result['location'] as String? ?? ''),
+        station: (result['station'] as String? ?? ''),
+        shift: (result['shift'] as String? ?? ''),
+        trainingCategory: (result['trainingCategory'] as String? ?? ''),
+        trainingSheetTemplateId: (result['trainingSheetTemplateId'] as String? ?? ''),
+        creditHours: (result['creditHours'] as num?)?.toDouble() ?? 0,
+        ceCredits: ((result['ceCredits'] as Map?)?.map(
+              (key, value) => MapEntry(key.toString(), (value as num).toDouble()),
+            )) ??
+            const <String, double>{},
+      );
+
+      if (!mounted) return false;
+      _setDetail(saved);
+      return true;
+    } catch (error) {
+      debugPrint('Failed to update training documentation: $error');
+      if (mounted) setState(() => _error = 'Unable to save training documentation: $error');
+      return false;
+    } finally {
+      for (final controller in ceControllers.values) { controller.dispose(); }
+      narrative.dispose();
+      station.dispose();
+      hours.dispose();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _closeAndApproveTraining() async {
+    final detail = _detail;
+    if (detail == null || _busy || detail.status == 'COMPLETE') return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      _setDetail(await _api.approveTrainingSheet(detail.id));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Training sheet approved and closed.')),
+        );
+      }
+    } catch (error) {
+      debugPrint('Failed to approve training sheet: $error');
+      if (mounted) setState(() => _error = 'Unable to approve training sheet: $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _approveTrainingSheet() async {
+    final ok = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Approve training sheet?'),
+            content: const Text('This will close the training sheet and queue it for RMS processing.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Approve')),
+            ],
+          ),
+        ) ??
+        false;
+    if (!ok || !mounted) return;
+    await _closeAndApproveTraining();
+  }
+
+  Future<void> _markRmsEntered() async {
+    final detail = _detail;
+    if (detail == null || _busy) return;
+
+    final reference = TextEditingController();
+    final note = TextEditingController();
+    final result = await showDialog<(String, String)>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Mark as entered into RMS'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: reference,
+              decoration: const InputDecoration(
+                labelText: 'Reference (optional)',
+                hintText: 'RMS incident / record number',
               ),
             ),
             const SizedBox(height: 10),
@@ -1894,15 +2013,9 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
           ],
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
           FilledButton(
-            onPressed: () => Navigator.pop(
-              dialogContext,
-              (reference.text.trim(), note.text.trim()),
-            ),
+            onPressed: () => Navigator.pop(dialogContext, (reference.text.trim(), note.text.trim())),
             child: const Text('Mark Entered'),
           ),
         ],
@@ -1911,22 +2024,80 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
     reference.dispose();
     note.dispose();
     if (result == null || !mounted) return;
-    setState(() => _busy = true);
+
+    setState(() { _busy = true; _error = null; });
     try {
       _setDetail(
         await _api.markTrainingSheetEnteredIntoRms(
-          d.id,
+          detail.id,
           reference: result.$1,
           note: result.$2,
         ),
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('RMS entry recorded with server timestamp.')),
+          const SnackBar(content: Text('RMS entry recorded.')),
         );
       }
     } on ResponderRoadmapApiException catch (e) {
+      debugPrint('Failed to mark RMS entered: ${e.message}');
       if (mounted) setState(() => _error = e.message);
+    } catch (error) {
+      debugPrint('Failed to mark RMS entered: $error');
+      if (mounted) setState(() => _error = 'Unable to mark as entered: $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _reviewPendingSkillSync() async {
+    final detail = _detail;
+    if (detail == null || _busy) return;
+
+    int pending = 0;
+    int conflicts = 0;
+    try {
+      pending = await _api.pendingSkillMutationCountForClass(detail.id);
+      conflicts = await _api.pendingSkillConflictCountForClass(detail.id);
+    } catch (error) {
+      debugPrint('Failed to load pending sync counts: $error');
+    }
+
+    if (!mounted) return;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Pending skill sync'),
+        content: Text(
+          pending == 0
+              ? 'No pending offline skill submissions were found for this training sheet.'
+              : 'There are $pending pending skill submission batch(es) for this training sheet.'
+                  '${conflicts > 0 ? "\n\n$conflicts batch(es) have conflicts and need review." : ""}',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, 'close'), child: const Text('Close')),
+          if (pending > 0)
+            FilledButton.tonal(
+              onPressed: () => Navigator.pop(dialogContext, 'retry'),
+              child: const Text('Retry sync'),
+            ),
+        ],
+      ),
+    );
+
+    if (action != 'retry' || !mounted) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      await _api.retryPendingClassMutations();
+      _setDetail(await _api.getClass(detail.id));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Retry started for pending submissions.')),
+        );
+      }
+    } catch (error) {
+      debugPrint('Failed to retry pending class mutations: $error');
+      if (mounted) setState(() => _error = 'Unable to retry pending sync: $error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
