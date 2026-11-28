@@ -10,7 +10,7 @@ String formatTrainingOverallResult(String finalResult) {
 /// checklist items down the page and these student numbers across the page.
 List<List<int>> trainingRosterColumnBatches(
   int studentCount, {
-  int maxStudentsPerPage = 8,
+  int maxStudentsPerPage = 4,
 }) {
   if (studentCount <= 0) return const <List<int>>[<int>[]];
   assert(maxStudentsPerPage > 0);
