@@ -18,8 +18,10 @@ pluginManagement {
 
 plugins {
     id "dev.flutter.flutter-plugin-loader" version "1.0.0"
-    id "com.android.application" version "9.1.1" apply false
-    id "org.jetbrains.kotlin.android" version "2.2.20" apply false
+    // Keep these aligned with Flutter's supported Android toolchain.
+    // AGP 8.13.x supports API 36+ while still avoiding the AGP 9 "new DSL" migration.
+    id "com.android.application" version "8.13.2" apply false
+    id "org.jetbrains.kotlin.android" version "2.0.21" apply false
 }
 
 include ":app"

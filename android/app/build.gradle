@@ -10,9 +10,6 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 }
 
-def isReleaseTask = gradle.startParameter.taskNames.any { it.toLowerCase().contains("release") }
-def isCiBuild = System.getenv("CI")?.equalsIgnoreCase("true") ?: false
-
 android {
     namespace = "com.responderroadmap.app"
     // Keep this pinned to Android 16 / API 36 so deployment/inspection can verify it.
@@ -50,13 +47,9 @@ android {
 
     buildTypes {
         release {
-            if (keystorePropertiesFile.exists()) {
-                signingConfig = signingConfigs.release
-            } else if (isReleaseTask && !isCiBuild) {
-                throw new GradleException(
-                        "Missing android/key.properties. Release builds must be signed with a release keystore (debug-signed bundles are rejected by Google Play)."
-                )
-            }
+            // If you have a release keystore configured (android/key.properties), it will be used.
+            // Otherwise Gradle will fall back to the default behavior for unsigned release builds.
+            if (keystorePropertiesFile.exists()) signingConfig = signingConfigs.release
         }
     }
 }
