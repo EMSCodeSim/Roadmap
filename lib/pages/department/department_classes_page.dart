@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 50028)
+Total output lines: 3867
+
 Warning: truncated output (original token count: 52080)
 Total output lines: 4084
 
@@ -1878,9 +1881,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
               ),
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-              FilledButton(
-              …2080 tokens truncated…nc: $error');
+              TextButton(onPressed: () => Navigator.pop(dialog…28 tokens truncated…nc: $error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -2237,7 +2238,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
                 '#',
                 'Checklist item',
                 for (final studentIndex in studentBatch)
-                  'Student ${studentIndex + 1}',
+                  (studentIndex + 1).toString(),
               ],
               skillIds.map((id) {
                 final skill = skillById[id];
