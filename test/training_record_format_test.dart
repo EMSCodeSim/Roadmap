@@ -6,9 +6,14 @@ void main() {
     expect(
       trainingRosterColumnBatches(10),
       <List<int>>[
-        <int>[0, 1, 2, 3],
-        <int>[4, 5, 6, 7],
-        <int>[8, 9],
+        <int>[0, 1, 2, 3, 4, 5],
+        <int>[6, 7, 8, 9],
+      ],
+    );
+    expect(
+      trainingRosterColumnBatches(6),
+      <List<int>>[
+        <int>[0, 1, 2, 3, 4, 5],
       ],
     );
     expect(trainingRosterColumnBatches(0), const <List<int>>[<int>[]]);
