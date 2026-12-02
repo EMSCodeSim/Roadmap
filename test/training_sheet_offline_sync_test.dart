@@ -315,4 +315,160 @@ void main() {
     expect(requests, 0);
     expect(await api.pendingSkillMutationCountForClass('class-10'), 0);
   });
+
+  group('Repeat Training drafts', () {
+    final repeatStart = DateTime.parse('2026-12-08T13:30:00-07:00');
+
+    test('copies known setup only and opens the draft returned by the server', () async {
+      final source = DepartmentClassDetail.fromJson({
+        'id': 'old-sheet',
+        'title': 'CPR practical',
+        'classType': 'CPR',
+        'trainingCategory': 'EMS',
+        'checklistVersionId': 'source-checklist',
+        'trainingSheetTemplateId': 'sheet-template',
+        'gradingComponentId': 'grading-component',
+        'ceComponentId': 'ce-component',
+        'creditHours': 2.5,
+        'location': 'Station 181',
+        'station': '181',
+        'shift': 'A',
+        'notes': 'Old closeout narrative and signatures',
+        'startsAt': '2026-11-01T13:30:00.000Z',
+        'endsAt': '2026-11-01T16:00:00.000Z',
+        'status': 'COMPLETE',
+        'rmsStatus': 'RMS_ENTERED',
+        'rmsReference': 'old-signature',
+        'registrationEnabled': true,
+        'registrationToken': 'old-qr',
+        'instructorApprovedAt': '2026-11-01T16:15:00.000Z',
+        'proctors': [{'userId': 'staff-1', 'name': 'Instructor'}],
+        'roster': [{'id': 'old-student', 'attendance': 'PRESENT', 'writtenScore': 100}],
+        'stations': [{
+          'id': 'old-station',
+          'checklistVersionId': 'station-checklist',
+          'title': 'Infant CPR',
+          'proctorUserId': 'staff-2',
+          'proctorName': 'Evaluator',
+          'results': [{'id': 'old-grade', 'status': 'PASS'}],
+        }],
+      });
+      var requests = 0;
+      final api = ResponderRoadmapApi(client: MockClient((request) async {
+        requests++;
+        expect(request.method, 'POST');
+        expect(request.url.path, '/api/v1/classes/quick-draft');
+        expect(jsonDecode(request.body), {
+          'title': 'CPR practical',
+          'startsAt': '2026-12-08T20:30:00.000Z',
+          'classType': 'CPR',
+          'trainingCategory': 'EMS',
+          'checklistVersionId': 'source-checklist',
+          'trainingSheetTemplateId': 'sheet-template',
+          'gradingComponentId': 'grading-component',
+          'ceComponentId': 'ce-component',
+          'creditHours': 2.5,
+          'location': 'Station 181',
+          'station': '181',
+          'shift': 'A',
+          'proctorUserIds': ['staff-1'],
+          'selfRegistration': false,
+          'stations': [{
+            'checklistVersionId': 'station-checklist',
+            'title': 'Infant CPR',
+            'proctorUserId': 'staff-2',
+          }],
+        });
+        return http.Response('{"data":{"id":"new-sheet","status":"DRAFT"}}', 201);
+      }));
+      final draft = await api.repeatTrainingSheet(source, startsAt: repeatStart);
+      expect(draft.id, 'new-sheet');
+      expect(draft.status, 'DRAFT');
+      expect(requests, 1, reason: 'The successful POST already returns the draft');
+    });
+
+    test('resolves the exact published checklist when detail omits its ID', () async {
+      final source = DepartmentClassDetail.fromJson({
+        'title': 'Driver skills',
+        'checklistTitle': 'Driver Operator',
+        'checklistVersion': '2.0',
+      });
+      final paths = <String>[];
+      final api = ResponderRoadmapApi(client: MockClient((request) async {
+        paths.add(request.url.path);
+        if (request.method == 'GET') {
+          expect(request.url.path, '/api/v1/classes/setup');
+          return http.Response(jsonEncode({'data': {'checklists': [
+            {'id': 'never-choose-newest', 'title': 'Driver Operator', 'version': '3.0'},
+            {'id': 'same-title-and-version', 'title': 'Driver Operator', 'version': '2.0'},
+          ]}}), 200);
+        }
+        expect(jsonDecode(request.body)['checklistVersionId'], 'same-title-and-version');
+        return http.Response('{"data":{"id":"new-sheet"}}', 201);
+      }));
+      await api.repeatTrainingSheet(source, startsAt: repeatStart);
+      expect(paths, ['/api/v1/classes/setup', '/api/v1/classes/quick-draft']);
+    });
+
+    test('does not silently drop an unavailable source checklist', () async {
+      final source = DepartmentClassDetail.fromJson({
+        'title': 'Driver skills',
+        'checklistTitle': 'Driver Operator',
+        'checklistVersion': '2.0',
+      });
+      var posted = false;
+      final api = ResponderRoadmapApi(client: MockClient((request) async {
+        if (request.method == 'POST') posted = true;
+        return http.Response('{"data":{"checklists":[]}}', 200);
+      }));
+      await expectLater(
+        api.repeatTrainingSheet(source, startsAt: repeatStart),
+        throwsA(isA<ResponderRoadmapApiException>().having(
+          (error) => error.toString(), 'message', contains('original checklist'),
+        )),
+      );
+      expect(posted, isFalse);
+    });
+
+    test('attendance-only repeats keep the roster empty and QR off without a lookup', () async {
+      final source = DepartmentClassDetail.fromJson({
+        'title': 'Company drill',
+        'checklistTitle': 'Attendance-only training',
+        'checklistVersion': '1.0',
+      });
+      final api = ResponderRoadmapApi(client: MockClient((request) async {
+        expect(request.method, 'POST');
+        expect(request.url.path, '/api/v1/classes/quick-draft');
+        final payload = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(payload.containsKey('checklistVersionId'), isFalse);
+        expect(payload.containsKey('membershipIds'), isFalse);
+        expect(payload['proctorUserIds'], isEmpty);
+        expect(payload['selfRegistration'], isFalse);
+        return http.Response('{"data":{"id":"new-sheet"}}', 201);
+      }));
+      expect((await api.repeatTrainingSheet(source, startsAt: repeatStart)).id, 'new-sheet');
+    });
+
+    test('ordinary creation still uses the standard route and selected roster', () async {
+      final paths = <String>[];
+      final api = ResponderRoadmapApi(client: MockClient((request) async {
+        paths.add(request.url.path);
+        if (request.method == 'POST') {
+          final payload = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(payload['membershipIds'], ['member-1']);
+          expect(payload['selfRegistration'], isTrue);
+          return http.Response('{"data":{"id":"normal-sheet"}}', 201);
+        }
+        expect(request.url.queryParameters['view'], 'mine');
+        return http.Response('{"data":[{"id":"normal-sheet"}]}', 200);
+      }));
+      final sheet = await api.createTrainingSheet(
+        title: 'Ordinary class',
+        startsAt: repeatStart.toUtc().toIso8601String(),
+        membershipIds: ['member-1'],
+      );
+      expect(sheet.id, 'normal-sheet');
+      expect(paths, ['/api/v1/classes', '/api/v1/classes']);
+    });
+  });
 }
