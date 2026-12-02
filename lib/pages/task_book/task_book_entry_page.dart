@@ -269,7 +269,7 @@ class _RoadmapHeroCard extends StatelessWidget {
             const SizedBox(width: 10),
             FilledButton(
               onPressed: onContinue,
-              child: const Text('Continue', style: TextStyle(color: Colors.white)),
+              child: const Text('Continue'),
             ),
           ],
         ),
