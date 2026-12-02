@@ -158,8 +158,8 @@ class DarkModeColors {
   static const orange = exposureOrange;
   static const purple = growthPurple;
 
-  static const darkPrimary = navy;
-  static const darkOnPrimary = Color(0xFFFFFFFF);
+  static const darkPrimary = Color(0xFF93C5FD);
+  static const darkOnPrimary = Color(0xFF0B1220);
   static const darkPrimaryContainer = Color(0xFF111B2E);
   static const darkOnPrimaryContainer = Color(0xFFE5E7EB);
 
@@ -181,7 +181,7 @@ class DarkModeColors {
   static const darkOnSurfaceVariant = Color(0xFFB6C2D1);
 
   // Outline and shadow
-  static const darkOutline = Color(0xFF22304A);
+  static const darkOutline = Color(0xFF8292AB);
   static const darkShadow = Color(0xFF000000);
   static const darkInversePrimary = brightBlue;
 }
@@ -563,9 +563,9 @@ ThemeData get darkTheme => ThemeData(
   chipTheme: ChipThemeData(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
     backgroundColor: DarkModeColors.darkSurfaceVariant,
-    selectedColor: DarkModeColors.darkPrimary,
+    selectedColor: const Color(0xFF29476A),
     disabledColor: DarkModeColors.darkSurfaceVariant,
-    checkmarkColor: Colors.white,
+    checkmarkColor: DarkModeColors.darkPrimary,
     labelStyle: GoogleFonts.inter(
       fontWeight: FontWeight.w700,
       color: DarkModeColors.darkOnSurface,
