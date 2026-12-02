@@ -94,7 +94,10 @@ void main() {
     expect(find.text('Create Training Sheet'), findsNothing);
     expect(find.text('Scan Training Sheet'), findsNothing);
 
-    await tester.tap(find.byIcon(Icons.chevron_left));
+    final back = find.byIcon(Icons.chevron_left);
+    await tester.ensureVisible(back);
+    await tester.pumpAndSettle();
+    await tester.tap(back);
     await tester.pumpAndSettle();
 
     expect(find.text('Create Training Sheet'), findsOneWidget);
