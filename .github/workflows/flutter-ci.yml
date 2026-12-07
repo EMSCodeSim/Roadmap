@@ -59,6 +59,9 @@ jobs:
       - name: Ten-member offline Training Sheet synchronization tests
         run: flutter test test/training_sheet_offline_sync_test.dart
 
+      - name: Training Sheet resume and template picker tests
+        run: flutter test test/training_sheet_mobile_entry_test.dart
+
       - name: Shared competency and evidence tests
         run: flutter test test/competency_evidence_bridge_test.dart
 

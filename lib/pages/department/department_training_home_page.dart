@@ -13,6 +13,7 @@ import 'package:firepath/services/responder_roadmap_api.dart';
 import 'package:firepath/services/career_record_store.dart';
 import 'package:firepath/services/competency_evidence_bridge.dart';
 import 'package:firepath/services/theme.dart';
+import 'package:firepath/services/training_sheet_resume_store.dart';
 import 'package:firepath/state/app_mode_controller.dart';
 import 'package:firepath/state/department_inbox_controller.dart';
 import 'package:firepath/state/app_state.dart';
@@ -46,6 +47,8 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
   List<DepartmentTaskBookAssignment> _assignments = const [];
   List<DepartmentClassDetail> _rmsActions = const [];
   List<InstructorTrainingAttention> _instructorTraining = const [];
+  String? _rememberedTrainingSheet;
+  int _instructorLoadRevision = 0;
   List<DepartmentWorkQueueItem> _workQueue = const [];
   bool _loading = true;
   bool _refreshing = false;
@@ -58,12 +61,14 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    TrainingSheetResumeStore.revision.addListener(_refreshSheetShortcut);
     _refresh();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    TrainingSheetResumeStore.revision.removeListener(_refreshSheetShortcut);
     super.dispose();
   }
 
@@ -147,7 +152,7 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
     required AppState app,
     required DepartmentInboxController inbox,
     required AppModeController mode,
-    required dynamic session,
+    required ResponderRoadmapSession session,
   }) async {
     // Keep all secondary requests off the first-render path and run independent
     // work concurrently. The inbox-only refresh avoids repeating assignments
@@ -157,20 +162,35 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
       inbox.refreshInboxOnly(),
       _bridgePersonalEvidence(items: items, departmentName: departmentName, app: app),
     ];
-    if (const {'INSTRUCTOR', 'TRAINING_OFFICER', 'DEPARTMENT_ADMINISTRATOR'}.contains(role)) {
-      tasks.add(_loadInstructorSecondaryData());
+    if (session.hasDepartment && const {'INSTRUCTOR', 'TRAINING_OFFICER', 'DEPARTMENT_ADMINISTRATOR'}.contains(role)) {
+      tasks.add(_loadInstructorSecondaryData(TrainingSheetResumeStore.scope(session.departmentId!, session.userId)));
     }
     unawaited(Future.wait<void>(tasks).then<void>((_) {}));
   }
 
-  Future<void> _loadInstructorSecondaryData() async {
+  void _refreshSheetShortcut() {
+    final mode = context.read<AppModeController>();
+    final link = mode.departmentLink;
+    if (link == null || !(mode.isInstructor || mode.isAdmin)) return;
+    unawaited(_loadInstructorSecondaryData(TrainingSheetResumeStore.scopeFor(link)));
+  }
+
+  Future<void> _loadInstructorSecondaryData(String scope) async {
+    final requestRevision = ++_instructorLoadRevision;
     final rmsFuture = _api.listRmsActionTrainingSheets().then<List<DepartmentClassDetail>?>((value) => value, onError: (_) => null);
     final instructorFuture = _api.listInstructorTrainingAttention().then<List<InstructorTrainingAttention>?>((value) => value, onError: (_) => null);
-    final results = await Future.wait<Object?>([rmsFuture, instructorFuture]);
-    if (!mounted) return;
+    final results = await Future.wait<Object?>([
+      rmsFuture, instructorFuture, TrainingSheetResumeStore.load(scope),
+    ]);
+    if (!mounted || requestRevision != _instructorLoadRevision) return;
+    final mode = context.read<AppModeController>();
+    final link = mode.departmentLink;
+    if (link == null || TrainingSheetResumeStore.scopeFor(link) != scope ||
+        !(mode.isInstructor || mode.isAdmin)) return;
     setState(() {
       if (results[0] != null) _rmsActions = results[0]! as List<DepartmentClassDetail>;
       if (results[1] != null) _instructorTraining = results[1]! as List<InstructorTrainingAttention>;
+      _rememberedTrainingSheet = results[2] as String?;
     });
   }
 
@@ -482,6 +502,9 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
     final oneOffAssignments = active.where((a) => a.isSingleTask).toList();
     final assignedTaskBooks = active.where((a) => !a.isSingleTask).toList();
     final canManageTrainingSheets = mode.isInstructor || mode.isAdmin;
+    final resumeSheet = canManageTrainingSheets
+        ? selectTrainingSheetToResume(_instructorTraining, _rememberedTrainingSheet)
+        : null;
     final cs = Theme.of(context).colorScheme;
     final deptName = (mode.departmentLink?.departmentName ?? '').trim().isNotEmpty
         ? mode.departmentLink!.departmentName
@@ -616,6 +639,23 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
                         count: _instructorTraining.length + _rmsActions.where((item) => !_instructorTraining.any((mine) => mine.id == item.id)).length,
                         subtitle: 'Create classes, finalize training sheets, and handle instructor approvals.',
                         child: Column(children: [
+                          if (resumeSheet != null) ...[
+                            ListTile(
+                              key: const Key('resume-last-training-sheet'),
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(Icons.play_circle_outline_rounded),
+                              title: Text(
+                                resumeSheet.id == _rememberedTrainingSheet
+                                    ? 'Resume last sheet'
+                                    : 'Resume Training Sheet',
+                                style: const TextStyle(fontWeight: FontWeight.w800),
+                              ),
+                              subtitle: Text('${resumeSheet.title}\n${resumeSheet.nextStep}'),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => _openClass(resumeSheet.id),
+                            ),
+                            const Divider(height: 12),
+                          ],
                           Align(
                             alignment: Alignment.centerLeft,
                             child: FilledButton.tonalIcon(
@@ -625,7 +665,7 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
                             ),
                           ),
                           const SizedBox(height: 8),
-                          for (final item in _instructorTraining)
+                          for (final item in _instructorTraining.where((sheet) => sheet.id != resumeSheet?.id))
                             ListTile(
                               contentPadding: EdgeInsets.zero,
                               title: Text(item.title, maxLines: 3),
