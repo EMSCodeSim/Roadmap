@@ -118,6 +118,8 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Keep Android on a compatible SDK until the AGP 9 migration.
+          flutter-version: '3.47.4'
           cache: true
 
       - name: Install dependencies
