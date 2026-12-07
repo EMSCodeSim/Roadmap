@@ -7,10 +7,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:firepath/models/home_section_preference.dart';
+import 'package:firepath/pages/career/quick_log_launcher.dart';
 import 'package:firepath/pages/home/visual_home_page.dart';
+import 'package:firepath/services/home_section_preferences_store.dart';
 import 'package:firepath/state/app_mode_controller.dart';
 import 'package:firepath/state/app_state.dart';
 import 'package:firepath/state/department_inbox_controller.dart';
+import 'package:firepath/widgets/public_safety_metric_tile.dart';
 
 const _pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
 late Directory _testDocumentsDirectory;
@@ -85,4 +89,99 @@ void main() {
     },
     timeout: const Timeout(Duration(seconds: 45)),
   );
+
+  testWidgets('Career Snapshot reflects a Quick Add save without refresh', (
+    tester,
+  ) async {
+    final app = AppState();
+    await tester.runAsync(() async {
+      await app.bootstrap();
+      final saved = await HomeSectionPreferencesStore().save(const [
+        HomeSectionPreference(
+          type: HomeSectionType.careerSnapshot,
+          visible: true,
+        ),
+      ]);
+      expect(saved, isTrue);
+    });
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider(create: (_) => AppModeController()),
+          ChangeNotifierProvider<AppState>.value(value: app),
+          ChangeNotifierProvider(create: (_) => DepartmentInboxController()),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            appBar: AppBar(
+              actions: [
+                Builder(
+                  builder: (context) => IconButton(
+                    tooltip: 'Quick Add',
+                    icon: const Icon(Icons.add),
+                    onPressed: () => QuickLogLauncher.open(context),
+                  ),
+                ),
+              ],
+            ),
+            body: const VisualHomePage(),
+          ),
+        ),
+      ),
+    );
+
+    final count = find.byWidgetPredicate(
+      (widget) =>
+          widget is PublicSafetyMetricTile && widget.label == 'This month',
+    );
+    String countText() => count.evaluate().isEmpty
+        ? ''
+        : tester.widget<PublicSafetyMetricTile>(count).value;
+
+    Future<void> waitForCount(String expected) async {
+      for (
+        var attempt = 0;
+        attempt < 30 && countText() != expected;
+        attempt++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      await tester.pumpAndSettle();
+      expect(countText(), expected);
+    }
+
+    await waitForCount('0');
+    await tester.tap(find.byTooltip('Quick Add'));
+    await tester.pumpAndSettle();
+    final training = find.text('TRAINING');
+    await tester.ensureVisible(training);
+    await tester.tap(training);
+    await tester.pumpAndSettle();
+    final drill = find.text('Crew drill');
+    await tester.ensureVisible(drill);
+    await tester.tap(drill);
+    await tester.pumpAndSettle();
+
+    final duration = find.widgetWithText(TextField, 'Duration (minutes)');
+    await tester.ensureVisible(duration);
+    await tester.enterText(duration, '90');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+
+    final save = find.text('Save Log');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+
+    await waitForCount('1');
+    expect(save, findsNothing);
+    final hours = find.byWidgetPredicate(
+      (widget) => widget is PublicSafetyMetricTile && widget.label == 'Hours',
+    );
+    expect(tester.widget<PublicSafetyMetricTile>(hours).value, '1.5');
+    expect(tester.takeException(), isNull);
+  });
 }
