@@ -464,12 +464,13 @@ class _SettingsSection extends StatelessWidget {
               ),
         ),
         const SizedBox(height: 8),
-        Container(
-          decoration: BoxDecoration(
-            color: cs.surface,
+        Material(
+          color: cs.surface,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.xl),
-            border: Border.all(color: cs.outline.withValues(alpha: .14)),
+            side: BorderSide(color: cs.outline.withValues(alpha: .14)),
           ),
+          clipBehavior: Clip.antiAlias,
           child: Column(children: children),
         ),
       ],
