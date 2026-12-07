@@ -150,27 +150,30 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 200));
       }
-      await tester.pumpAndSettle();
       expect(countText(), expected);
     }
 
     await waitForCount('0');
     await tester.tap(find.byTooltip('Quick Add'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
     final training = find.text('TRAINING');
     await tester.ensureVisible(training);
     await tester.tap(training);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
     final drill = find.text('Crew drill');
     await tester.ensureVisible(drill);
     await tester.tap(drill);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
 
     final duration = find.widgetWithText(TextField, 'Duration (minutes)');
     await tester.ensureVisible(duration);
     await tester.enterText(duration, '90');
     FocusManager.instance.primaryFocus?.unfocus();
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
 
     final save = find.text('Save Log');
     await tester.ensureVisible(save);
