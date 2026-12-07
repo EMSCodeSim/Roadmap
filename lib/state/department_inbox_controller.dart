@@ -71,7 +71,7 @@ class DepartmentInboxController extends ChangeNotifier {
       } catch (_) {
         // Preserve the inbox/assignment fallback if the work queue is offline.
       }
-      var allAssignments = const <DepartmentTaskBookAssignment>[];
+      List<DepartmentTaskBookAssignment>? allAssignments;
       try {
         final assignments = await _api.listAssignments();
         allAssignments = assignments;
@@ -107,12 +107,16 @@ class DepartmentInboxController extends ChangeNotifier {
       _lastSyncedAt = _inbox?.serverTime ?? DateTime.now();
       _lastError = null;
       _syncState = pending > 0 ? DepartmentSyncState.waitingToUpload : DepartmentSyncState.synced;
-      await PushNotificationService.configure(api: _api, onMessage: () => refresh(silent: true));
       if (_inbox != null) {
-        await PushNotificationService.processDepartmentUpdates(
-          inbox: _inbox!,
-          assignments: allAssignments,
-        );
+        try {
+          await PushNotificationService.processDepartmentUpdates(
+            inbox: _inbox!,
+            assignments: allAssignments,
+          );
+        } catch (_) {
+          // Phone alert failures must not prevent the inbox from updating.
+          debugPrint('Department phone alert could not be displayed.');
+        }
       }
     } on ResponderRoadmapApiException catch (error) {
       final pending = await _api.pendingSubmissionCount() + await _api.pendingClassMutationCount();

@@ -50,6 +50,9 @@ jobs:
       - name: ResponderRoadmap department flow tests
         run: flutter test test/responder_roadmap_department_flow_test.dart
 
+      - name: Local phone notification checks
+        run: flutter test test/push_notification_service_test.dart test/settings_notification_access_test.dart
+
       - name: Department dashboard loading and Needs Attention routing tests
         run: flutter test test/department_work_queue_navigation_test.dart
 
@@ -115,6 +118,8 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Keep Android on a compatible SDK until the AGP 9 migration.
+          flutter-version: '3.47.4'
           cache: true
 
       - name: Install dependencies
