@@ -948,6 +948,7 @@ class DepartmentCloseValidation {
 
 class DepartmentClassDetail {
   final String trainingSheetTemplateId;
+  final String gradingComponentId;
   final String ceComponentId;
   final String templateName;
   final List<Map<String, dynamic>> ceCredits;
@@ -960,6 +961,7 @@ class DepartmentClassDetail {
   final String classType;
   final String checklistTitle;
   final String checklistVersionId;
+  final String checklistVersion;
   final String trainingCategory;
   final double creditHours;
   final DateTime? startsAt;
@@ -983,6 +985,7 @@ class DepartmentClassDetail {
 
   const DepartmentClassDetail({
     this.trainingSheetTemplateId = '',
+    this.gradingComponentId = '',
     this.ceComponentId = '',
     this.templateName = '',
     required this.ceCredits,
@@ -995,6 +998,7 @@ class DepartmentClassDetail {
     required this.classType,
     required this.checklistTitle,
     required this.checklistVersionId,
+    this.checklistVersion = '',
     required this.trainingCategory,
     required this.creditHours,
     required this.startsAt,
@@ -1019,6 +1023,7 @@ class DepartmentClassDetail {
 
   factory DepartmentClassDetail.fromJson(Map<String, dynamic> json) => DepartmentClassDetail(
         trainingSheetTemplateId: (json['trainingSheetTemplateId'] as String?) ?? '',
+        gradingComponentId: (json['gradingComponentId'] as String?) ?? '',
         ceComponentId: (json['ceComponentId'] as String?) ?? '',
         templateName: (json['templateName'] as String?) ?? '',
         ceCredits: (json['ceCredits'] as List? ?? const []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(growable: false),
@@ -1031,6 +1036,7 @@ class DepartmentClassDetail {
         classType: (json['classType'] as String?) ?? 'GENERAL',
         checklistTitle: (json['checklistTitle'] as String?) ?? 'Checklist',
         checklistVersionId: (json['checklistVersionId'] as String?) ?? '',
+        checklistVersion: (json['checklistVersion'] as String?) ?? '',
         trainingCategory: (json['trainingCategory'] as String?) ?? 'COMPANY',
         creditHours: (json['creditHours'] as num?)?.toDouble() ?? 0,
         startsAt: DateTime.tryParse((json['startsAt'] as String?) ?? ''),
@@ -1582,6 +1588,81 @@ class ResponderRoadmapApi {
     // through the normal list endpoint so mobile never invents a local record.
     final rows = await listClasses();
     return rows.firstWhere((row) => row.id == (map['id'] as String? ?? ''));
+  }
+
+  /// Copies setup into a new draft. Do not use the standard creation endpoint:
+  /// it requires a roster or QR registration. A repeat starts with neither.
+  Future<DepartmentClassDetail> repeatTrainingSheet(
+    DepartmentClassDetail source, {
+    required DateTime startsAt,
+  }) async {
+    var checklistVersionId = source.checklistVersionId.trim();
+    if (checklistVersionId.isEmpty &&
+        source.checklistVersion.isNotEmpty &&
+        source.checklistTitle != 'Attendance-only training') {
+      // Older detail responses expose the name and version, not the ID.
+      // Resolve exactly one published match; never substitute a newer checklist.
+      final setup = await getClassSetup();
+      final matchingIds = setup.checklists
+          .where((row) =>
+              row['title'] == source.checklistTitle &&
+              row['version'] == source.checklistVersion)
+          .map((row) => row['id']?.toString().trim() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet();
+      if (matchingIds.length != 1) {
+        throw const ResponderRoadmapApiException(
+          'The original checklist could not be matched to a published version. '
+          'Create a new Training Sheet and choose the correct checklist.',
+        );
+      }
+      checklistVersionId = matchingIds.single;
+    }
+
+    final stations = source.stations.map((row) {
+      final station = {
+        'checklistVersionId': row['checklistVersionId']?.toString().trim() ?? '',
+        'title': row['title']?.toString().trim() ?? '',
+        'proctorUserId': row['proctorUserId']?.toString().trim() ?? '',
+      };
+      if (station.values.any((value) => value.isEmpty)) {
+        throw const ResponderRoadmapApiException(
+          'An original station is missing its checklist, title, or proctor. '
+          'Create a new Training Sheet to configure that station.',
+        );
+      }
+      return station;
+    }).toList(growable: false);
+
+    final data = await _request('POST', 'classes/quick-draft', body: {
+      'title': source.title.trim(),
+      'startsAt': startsAt.toUtc().toIso8601String(),
+      'classType': source.classType,
+      'trainingCategory': source.trainingCategory,
+      'creditHours': source.creditHours,
+      'location': source.location.trim(),
+      'station': source.station.trim(),
+      'shift': source.shift.trim(),
+      'proctorUserIds': source.proctorUserIds,
+      'stations': stations,
+      'selfRegistration': false,
+      if (checklistVersionId.isNotEmpty) 'checklistVersionId': checklistVersionId,
+      if (source.trainingSheetTemplateId.isNotEmpty)
+        'trainingSheetTemplateId': source.trainingSheetTemplateId,
+      if (source.gradingComponentId.isNotEmpty)
+        'gradingComponentId': source.gradingComponentId,
+      if (source.ceComponentId.isNotEmpty) 'ceComponentId': source.ceComponentId,
+    });
+
+    // The server already returned the created draft. Don't re-list and risk
+    // reporting a successful write as a failure when that second read fails.
+    final created = DepartmentClassDetail.fromJson(_asMap(data));
+    if (created.id.isEmpty) {
+      throw const ResponderRoadmapApiException(
+        'The server did not return the new Training Sheet. Check your Training Sheets before retrying.',
+      );
+    }
+    return created;
   }
 
   Future<List<DepartmentClassSummary>> listClasses() async {

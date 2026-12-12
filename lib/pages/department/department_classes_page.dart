@@ -2141,11 +2141,14 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
     );
     if(time==null||!mounted)return;
     final when=DateTime(date.year,date.month,date.day,time.hour,time.minute);
-    final ok=await showDialog<bool>(context:context,builder:(context)=>AlertDialog(title:const Text('Repeat Training?'),content:Text('Create a new training sheet for ${d.title} on ${when.toLocal()}?\n\nThe setup is copied. Roster, attendance, skill results, signatures, completion status and old timestamps are not copied.'),actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('Create Repeat'))]))??false;
-    if(!ok)return;
-    setState(()=>_busy=true);
-    try{
-      final created=await _api.createTrainingSheet(title:d.title,startsAt:when.toUtc().toIso8601String(),trainingCategory:d.trainingCategory,checklistVersionId:d.checklistVersionId,creditHours:d.creditHours,location:d.location,notes:d.notes,proctorUserIds:d.proctorUserIds,selfRegistration:false);
+    final ok=await showDialog<bool>(context:context,builder:(context)=>AlertDialog(title:const Text('Repeat Training?'),content:Text('Create a new training sheet for ${d.title} on ${when.toLocal()}?\n\nThe new sheet starts as a draft with QR sign-in off. Roster, attendance, skill results, notes, signatures, completion status and old timestamps are not copied.'),actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('Create Repeat'))]))??false;
+    if (!ok || !mounted || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final created = await _api.repeatTrainingSheet(d, startsAt: when);
       if(!mounted)return;
       context.go('${AppRoutes.departmentTrainingSheets}/${created.id}');
     }catch(e){if(mounted)setState(()=>_error=e.toString());}
