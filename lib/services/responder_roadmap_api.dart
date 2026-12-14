@@ -1598,10 +1598,16 @@ class ResponderRoadmapApi {
   }) async {
     var checklistVersionId = source.checklistVersionId.trim();
     if (checklistVersionId.isEmpty &&
-        source.checklistVersion.isNotEmpty &&
         source.checklistTitle != 'Attendance-only training') {
       // Older detail responses expose the name and version, not the ID.
-      // Resolve exactly one published match; never substitute a newer checklist.
+      // Resolve exactly one published match; never substitute a newer checklist
+      // or silently turn a skills sheet into an attendance-only sheet.
+      if (source.checklistVersion.trim().isEmpty) {
+        throw const ResponderRoadmapApiException(
+          'The original checklist version is missing. '
+          'Create a new Training Sheet and choose the correct checklist.',
+        );
+      }
       final setup = await getClassSetup();
       final matchingIds = setup.checklists
           .where((row) =>

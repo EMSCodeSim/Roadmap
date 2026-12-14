@@ -430,6 +430,25 @@ void main() {
       expect(posted, isFalse);
     });
 
+    test('rejects a skills repeat when the original version is missing', () async {
+      final source = DepartmentClassDetail.fromJson({
+        'title': 'Driver skills',
+        'checklistTitle': 'Driver Operator',
+      });
+      var requests = 0;
+      final api = ResponderRoadmapApi(client: MockClient((request) async {
+        requests++;
+        return http.Response('{"data":{"id":"unexpected"}}', 201);
+      }));
+      await expectLater(
+        api.repeatTrainingSheet(source, startsAt: repeatStart),
+        throwsA(isA<ResponderRoadmapApiException>().having(
+          (error) => error.toString(), 'message', contains('version is missing'),
+        )),
+      );
+      expect(requests, 0);
+    });
+
     test('attendance-only repeats keep the roster empty and QR off without a lookup', () async {
       final source = DepartmentClassDetail.fromJson({
         'title': 'Company drill',

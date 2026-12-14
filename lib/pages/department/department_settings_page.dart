@@ -23,6 +23,7 @@ class _DepartmentSettingsPageState extends State<DepartmentSettingsPage> {
   final _notificationStore = NotificationPreferencesStore();
   bool _disconnecting = false;
   bool _savingNotifications = false;
+  bool _testingNotification = false;
   NotificationPreferences? _notifications;
 
   @override
@@ -34,10 +35,12 @@ class _DepartmentSettingsPageState extends State<DepartmentSettingsPage> {
   }
 
   Future<void> _updateNotifications(NotificationPreferences value) async {
-    if (_savingNotifications) return;
-    final enablesDeviceAlert = value.taskBookAlerts ||
-        value.assignmentAlerts ||
-        value.needsAttentionAlerts;
+    if (_savingNotifications || _testingNotification) return;
+    final current = _notifications;
+    final enablesDeviceAlert =
+        (value.taskBookAlerts && current?.taskBookAlerts != true) ||
+        (value.assignmentAlerts && current?.assignmentAlerts != true) ||
+        (value.needsAttentionAlerts && current?.needsAttentionAlerts != true);
     setState(() => _savingNotifications = true);
     try {
       if (enablesDeviceAlert && !await PushNotificationService.requestPermission()) {
@@ -48,8 +51,33 @@ class _DepartmentSettingsPageState extends State<DepartmentSettingsPage> {
       }
       await _notificationStore.save(value);
       if (mounted) setState(() => _notifications = value);
+    } catch (_) {
+      _showNotificationMessage('Could not update phone notifications. Try again.');
     } finally {
       if (mounted) setState(() => _savingNotifications = false);
+    }
+  }
+
+  void _showNotificationMessage(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    }
+  }
+
+  Future<void> _sendTestNotification() async {
+    if (_testingNotification || _savingNotifications) return;
+    setState(() => _testingNotification = true);
+    try {
+      final posted = await PushNotificationService.showTestNotification();
+      _showNotificationMessage(posted
+          ? 'Test alert sent. If you missed the banner, check Notification Center and Focus settings.'
+          : 'Allow notifications for Responder Roadmap in your phone settings, then try again.');
+    } catch (_) {
+      _showNotificationMessage('Could not send a test alert. Try again.');
+    } finally {
+      if (mounted) setState(() => _testingNotification = false);
     }
   }
 
@@ -153,10 +181,21 @@ class _DepartmentSettingsPageState extends State<DepartmentSettingsPage> {
             const SizedBox(height: 12),
             _SettingsSection(
               title: 'Phone notifications',
-              helperText: 'Choose which department updates may alert this phone. You can change these at any time.',
+              helperText: 'Alerts appear when Roadmap is open and checks your department inbox. Background push is not available in this build.',
               children: _notifications == null
                   ? const [ListTile(title: Text('Loading notification settings…'), trailing: CircularProgressIndicator())]
                   : [
+                      if (!kIsWeb)
+                        ListTile(
+                          key: const Key('test-phone-notification'),
+                          leading: const Icon(Icons.notifications_active_outlined),
+                          title: const Text('Send a test alert'),
+                          subtitle: const Text('Check that this phone can show a Roadmap alert.'),
+                          enabled: !_testingNotification && !_savingNotifications,
+                          onTap: _testingNotification || _savingNotifications
+                              ? null
+                              : _sendTestNotification,
+                        ),
                       SwitchListTile(
                         secondary: const Icon(Icons.menu_book_outlined),
                         title: const Text('Task Books'),

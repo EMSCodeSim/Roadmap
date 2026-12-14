@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
@@ -17,6 +18,7 @@ import 'package:firepath/state/department_inbox_controller.dart';
 
 import 'package:firepath/services/responder_roadmap_api.dart';
 import 'package:firepath/services/training_sheet_result.dart';
+import 'package:firepath/services/training_sheet_resume_store.dart';
 import 'package:firepath/services/pdf_text_sanitizer.dart';
 import 'package:firepath/services/theme.dart';
 import 'package:firepath/services/training_time_calculator.dart';
@@ -86,15 +88,23 @@ String _trainingComponentSummary(DepartmentTrainingSheetComponentTemplate compon
   ].join(' · ');
 }
 
+class _TrainingTemplateChoice {
+  const _TrainingTemplateChoice(this.template);
+
+  /// Null here is an explicit blank sheet. A null choice is cancellation.
+  final DepartmentTrainingSheetTemplate? template;
+}
+
 class DepartmentClassesPage extends StatefulWidget {
-  const DepartmentClassesPage({super.key, this.openCreateTraining = false});
+  const DepartmentClassesPage({super.key, this.openCreateTraining = false, this.api});
   final bool openCreateTraining;
+  final ResponderRoadmapApi? api;
   @override
   State<DepartmentClassesPage> createState() => _DepartmentClassesPageState();
 }
 
 class _DepartmentClassesPageState extends State<DepartmentClassesPage> {
-  final _api = ResponderRoadmapApi();
+  late final _api = widget.api ?? ResponderRoadmapApi();
   List<DepartmentClassSummary>? _classes;
   DepartmentClassSetup? _setup;
   String? _error;
@@ -122,75 +132,68 @@ class _DepartmentClassesPageState extends State<DepartmentClassesPage> {
 
   Future<void> _createTraining() async {
     final setup = _setup;
-    if (setup == null) return;
-    DepartmentTrainingSheetTemplate? selected;
-    List<DepartmentTrainingSheetTemplate> templates = const [];
-    List<DepartmentTrainingSheetComponentTemplate> components = const [];
+    final mode = context.read<AppModeController>();
+    if (setup == null || !(mode.isInstructor || mode.isAdmin)) return;
+    var templates = const <DepartmentTrainingSheetTemplate>[];
+    var components = const <DepartmentTrainingSheetComponentTemplate>[];
+    var templatesUnavailable = false;
     try {
       templates = await _api.listTrainingSheetTemplates();
-      try {
-        components = await _api.listTrainingSheetComponents();
-      } catch (_) {
-        // Keep class creation available if reusable components cannot load.
-      }
-      if (!mounted) return;
-      String category = '';
-      selected = await showModalBottomSheet<DepartmentTrainingSheetTemplate?>(
-        context: context, useSafeArea: true, isScrollControlled: true,
-        builder: (sheetContext) => StatefulBuilder(builder: (sheetContext, update) =>
-          SafeArea(child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Row(children: [
-                Expanded(child: Text('1. Choose training topic', style: Theme.of(sheetContext).textTheme.titleLarge)),
-                TextButton.icon(onPressed: () => sheetContext.pop<DepartmentTrainingSheetTemplate?>(null), icon: const Icon(Icons.close_rounded), label: const Text('Cancel')),
-              ]),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: category,
-                decoration: const InputDecoration(labelText: 'Topic'),
-                items: const [
-                  DropdownMenuItem(value: '', child: Text('All categories')),
-                  DropdownMenuItem(value: 'EMS', child: Text('EMS')),
-                  DropdownMenuItem(value: 'CPR', child: Text('CPR')),
-                  DropdownMenuItem(value: 'FIRE', child: Text('Fire')),
-                  DropdownMenuItem(value: 'HAZMAT', child: Text('HazMat')),
-                  DropdownMenuItem(value: 'DRIVER', child: Text('Driver Operator')),
-                  DropdownMenuItem(value: 'FACILITY', child: Text('Facility')),
-                  DropdownMenuItem(value: 'OFFICER', child: Text('Officer')),
-                  DropdownMenuItem(value: 'OTHER', child: Text('Other')),
-                ],
-                onChanged: (value) => update(() => category = value ?? ''),
-              ),
-              const SizedBox(height: 12),
-              Text('2. Choose department template', style: Theme.of(sheetContext).textTheme.titleMedium),
-              SizedBox(height: 300, child: ListView(children: [
-                if (templates.isEmpty) const Padding(padding: EdgeInsets.all(12), child: Text('No saved department templates yet. Starter examples on the web dashboard must be reviewed and saved to your department before they appear here. You can still create a blank Training Sheet.')),
-                if (templates.isNotEmpty && !templates.any((t) => category.isEmpty || t.topic == category)) const Padding(padding: EdgeInsets.all(12), child: Text('No saved templates match this topic. Select All categories or start a blank Training Sheet.')),
-                ListTile(leading: const Icon(Icons.note_add_outlined), title: const Text('Blank Training Sheet'), onTap: () => sheetContext.pop<DepartmentTrainingSheetTemplate?>(null)),
-                ...templates.where((t) => category.isEmpty || t.topic == category).map((t) =>
-                  ListTile(leading: const Icon(Icons.copy_all_outlined), title: Text(t.name),
-                    subtitle: Text(_trainingTemplateSummary(t), maxLines: 6),
-                    onTap: () => sheetContext.pop<DepartmentTrainingSheetTemplate?>(t))),
-              ])),
-            ]),
-          )),
-        ),
-      );
     } catch (_) {
-      // Template API may not be deployed yet; Blank remains a safe fallback.
+      templatesUnavailable = true;
+    }
+    try {
+      components = await _api.listTrainingSheetComponents();
+    } catch (_) {
+      // Blank sheets still work if reusable components cannot load.
     }
     if (!mounted) return;
-    if (selected == null) {
-      final templatesAvailable = await _api.listTrainingSheetTemplates().then((v)=>v.isNotEmpty).catchError((_)=>false);
-      if (templatesAvailable && mounted) {
-        // A null result can mean Blank or the picker was dismissed. Ask explicitly.
-        final blank = await showDialog<bool>(context: context, builder: (dialogContext)=>AlertDialog(title:const Text('Blank Training Sheet?'),content:const Text('Start without a saved template?'),actions:[TextButton(onPressed:()=>dialogContext.pop(false),child:const Text('Cancel')),FilledButton(onPressed:()=>dialogContext.pop(true),child:const Text('Start Blank'))]));
-        if(blank!=true)return;
-      }
-    }
-    if (!mounted) return;
-    final created = await showModalBottomSheet<String>(context: context, isScrollControlled: true, useSafeArea: true, builder: (_) => _CreateTrainingSheet(api: _api, setup: setup, templates: templates, template: selected, components: components));
+    String category = '';
+    final choice = await showModalBottomSheet<_TrainingTemplateChoice>(
+      context: context, useSafeArea: true, isScrollControlled: true,
+      builder: (sheetContext) => StatefulBuilder(builder: (sheetContext, update) =>
+        SafeArea(child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Expanded(child: Text('1. Choose training topic', style: Theme.of(sheetContext).textTheme.titleLarge)),
+              TextButton.icon(onPressed: () => Navigator.of(sheetContext).pop(), icon: const Icon(Icons.close_rounded), label: const Text('Cancel')),
+            ]),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: category,
+              decoration: const InputDecoration(labelText: 'Topic'),
+              items: const [
+                DropdownMenuItem(value: '', child: Text('All categories')),
+                DropdownMenuItem(value: 'EMS', child: Text('EMS')),
+                DropdownMenuItem(value: 'CPR', child: Text('CPR')),
+                DropdownMenuItem(value: 'FIRE', child: Text('Fire')),
+                DropdownMenuItem(value: 'HAZMAT', child: Text('HazMat')),
+                DropdownMenuItem(value: 'DRIVER', child: Text('Driver Operator')),
+                DropdownMenuItem(value: 'FACILITY', child: Text('Facility')),
+                DropdownMenuItem(value: 'OFFICER', child: Text('Officer')),
+                DropdownMenuItem(value: 'OTHER', child: Text('Other')),
+              ],
+              onChanged: (value) => update(() => category = value ?? ''),
+            ),
+            const SizedBox(height: 12),
+            Text('2. Choose department template', style: Theme.of(sheetContext).textTheme.titleMedium),
+            SizedBox(height: 300, child: ListView(children: [
+              if (templatesUnavailable) const Padding(padding: EdgeInsets.all(12), child: Text('Templates could not be loaded. Start blank or cancel and try again.')),
+              if (!templatesUnavailable && templates.isEmpty) const Padding(padding: EdgeInsets.all(12), child: Text('No saved department templates yet. Starter examples on the web dashboard must be reviewed and saved to your department before they appear here. You can still create a blank Training Sheet.')),
+              if (templates.isNotEmpty && !templates.any((t) => category.isEmpty || t.topic == category)) const Padding(padding: EdgeInsets.all(12), child: Text('No saved templates match this topic. Select All categories or start a blank Training Sheet.')),
+              ListTile(leading: const Icon(Icons.note_add_outlined), title: const Text('Blank Training Sheet'), onTap: () => Navigator.of(sheetContext).pop(const _TrainingTemplateChoice(null))),
+              ...templates.where((t) => category.isEmpty || t.topic == category).map((t) =>
+                ListTile(leading: const Icon(Icons.copy_all_outlined), title: Text(t.name),
+                  subtitle: Text(_trainingTemplateSummary(t), maxLines: 6),
+                  onTap: () => Navigator.of(sheetContext).pop(_TrainingTemplateChoice(t)))),
+            ])),
+          ]),
+        )),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    final created = await showModalBottomSheet<String>(context: context, isScrollControlled: true, useSafeArea: true, builder: (_) => _CreateTrainingSheet(api: _api, setup: setup, templates: templates, template: choice.template, components: components));
     if (created != null && mounted) {
       // Open the new class immediately. The detail route uses qr=1 to display
       // the live QR and Print QR Code actions as soon as the class loads.
@@ -653,14 +656,31 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
   }
 
   bool _initialQrShown = false;
-  Future<void> _load() async { try { _setDetail(await _api.getClass(widget.classId));
-    if (widget.showQrOnOpen && !_initialQrShown && mounted) {
-      _initialQrShown = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _showQr();
-      });
+  Future<void> _load() async {
+    final mode = context.read<AppModeController?>();
+    final link = mode?.departmentLink;
+    final scope = link == null ? null : TrainingSheetResumeStore.scopeFor(link);
+    try {
+      final detail = await _api.getClass(widget.classId);
+      if (!mounted) return;
+      _setDetail(detail);
+      final current = mode?.departmentLink;
+      if (scope != null && current != null &&
+          scope == TrainingSheetResumeStore.scopeFor(current) &&
+          (mode?.isInstructor == true || mode?.isAdmin == true) &&
+          !(detail.status == 'COMPLETE' && detail.rmsStatus == 'RMS_ENTERED')) {
+        unawaited(TrainingSheetResumeStore.remember(scope, detail.id));
+      }
+      if (widget.showQrOnOpen && !_initialQrShown) {
+        _initialQrShown = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _showQr();
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
     }
-  } catch (e) { if (mounted) setState(() => _error = e.toString()); } }
+  }
   void _setDetail(DepartmentClassDetail detail) { if (!mounted) return; setState(() { _detail = detail; _studentId = detail.roster.any((item) => item.id == _studentId) ? _studentId : (detail.roster.isEmpty ? null : detail.roster.first.id); _error = null; }); }
 
   List<String> _ceCategoriesForTemplate(DepartmentTrainingSheetTemplate template) {

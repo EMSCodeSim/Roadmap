@@ -266,12 +266,13 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
             ),
             const SizedBox(height: 8),
-            Container(
-              decoration: BoxDecoration(
-                color: cs.errorContainer.withValues(alpha: .34),
+            Material(
+              color: cs.errorContainer.withValues(alpha: .34),
+              shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(AppRadius.xl),
-                border: Border.all(color: cs.error.withValues(alpha: .24)),
+                side: BorderSide(color: cs.error.withValues(alpha: .24)),
               ),
+              clipBehavior: Clip.antiAlias,
               child: ListTile(
                 contentPadding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
                 leading: Icon(Icons.restart_alt, color: cs.error),
@@ -464,12 +465,13 @@ class _SettingsSection extends StatelessWidget {
               ),
         ),
         const SizedBox(height: 8),
-        Container(
-          decoration: BoxDecoration(
-            color: cs.surface,
+        Material(
+          color: cs.surface,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.xl),
-            border: Border.all(color: cs.outline.withValues(alpha: .14)),
+            side: BorderSide(color: cs.outline.withValues(alpha: .14)),
           ),
+          clipBehavior: Clip.antiAlias,
           child: Column(children: children),
         ),
       ],

@@ -7,6 +7,7 @@ import 'package:firepath/models/career_record.dart';
 import 'package:firepath/models/certification.dart';
 import 'package:firepath/models/home_section_preference.dart';
 import 'package:firepath/nav.dart';
+import 'package:firepath/pages/career/quick_log_launcher.dart';
 import 'package:firepath/services/career_record_store.dart';
 import 'package:firepath/services/certification_urgency.dart';
 import 'package:firepath/services/home_section_preferences_store.dart';
@@ -33,6 +34,7 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
   final HomeSectionPreferencesStore _homeSectionStore = HomeSectionPreferencesStore();
 
   List<CareerRecord> _records = const [];
+  int _recordLoadRevision = 0;
   List<HomeSectionPreference> _homeSections = List<HomeSectionPreference>.from(HomeSectionPreferencesStore.defaults);
 
   @override
@@ -41,13 +43,22 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
   @override
   void initState() {
     super.initState();
+    QuickLogLauncher.recordRevision.addListener(_loadRecords);
     _loadRecords();
     _loadHomeSections();
   }
 
+  @override
+  void dispose() {
+    QuickLogLauncher.recordRevision.removeListener(_loadRecords);
+    super.dispose();
+  }
+
   Future<void> _loadRecords() async {
+    // A slower initial/manual refresh must not replace a more recent save.
+    final revision = ++_recordLoadRevision;
     final records = await _recordStore.load();
-    if (!mounted) return;
+    if (!mounted || revision != _recordLoadRevision) return;
     setState(() {
       _records = records;
     });
