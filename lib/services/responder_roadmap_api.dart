@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
+import 'assignment_grading.dart';
+
 class ResponderRoadmapApiException implements Exception {
   final String message;
   final int? statusCode;
@@ -497,6 +499,8 @@ class DepartmentEvaluationStep {
 }
 
 class DepartmentReviewItem {
+  final AssignmentGrading? assignmentGrading;
+  final List<AssignmentRecordedGrade> recordedGrades;
   final String id;
   final String memberName;
   final String taskBookTitle;
@@ -516,6 +520,8 @@ class DepartmentReviewItem {
   final List<DepartmentEvaluationStep> criticalFailures;
 
   const DepartmentReviewItem({
+    this.assignmentGrading,
+    this.recordedGrades = const [],
     required this.id,
     required this.memberName,
     required this.taskBookTitle,
@@ -547,6 +553,8 @@ class DepartmentReviewItem {
         : const <DepartmentEvaluationStep>[];
 
     return DepartmentReviewItem(
+      assignmentGrading: AssignmentGrading.fromJson(json['assignmentGrading']),
+      recordedGrades: AssignmentRecordedGrade.fromAttempts(json['attempts']),
       id: (json['id'] as String?) ?? '',
       memberName: (json['memberName'] as String?) ?? 'Member',
       taskBookTitle: (json['taskBookTitle'] as String?) ?? 'Task Book',
@@ -2131,6 +2139,7 @@ class ResponderRoadmapApi {
     required bool attested,
     List<Map<String, String>> stepResults = const [],
     List<String> criticalFailuresTriggered = const [],
+    Map<String, String>? gradingValues,
   }) async {
     await _request(
       'POST',
@@ -2141,6 +2150,7 @@ class ResponderRoadmapApi {
         'attested': attested,
         'stepResults': stepResults,
         'criticalFailuresTriggered': criticalFailuresTriggered,
+        if (gradingValues != null) 'gradingValues': gradingValues,
       },
     );
   }
