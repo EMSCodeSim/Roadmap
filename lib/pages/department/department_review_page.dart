@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import 'package:firepath/pages/department/department_classes_page.dart';
 import 'package:firepath/services/responder_roadmap_api.dart';
+import 'package:firepath/services/assignment_grading.dart';
 import 'package:firepath/services/theme.dart';
 import 'package:firepath/state/app_mode_controller.dart';
 import 'package:firepath/widgets/app_mode_switcher.dart';
@@ -10,14 +11,15 @@ import 'package:firepath/widgets/app_mode_switcher.dart';
 class DepartmentReviewPage extends StatefulWidget {
   final String? initialReviewId;
   final List<DepartmentReviewItem>? initialReviews;
-  const DepartmentReviewPage({super.key, this.initialReviewId, this.initialReviews});
+  final ResponderRoadmapApi? api;
+  const DepartmentReviewPage({super.key, this.initialReviewId, this.initialReviews, this.api});
 
   @override
   State<DepartmentReviewPage> createState() => _DepartmentReviewPageState();
 }
 
 class _DepartmentReviewPageState extends State<DepartmentReviewPage> {
-  final ResponderRoadmapApi _api = ResponderRoadmapApi();
+  late final ResponderRoadmapApi _api = widget.api ?? ResponderRoadmapApi();
   List<DepartmentReviewItem> _items = const [];
   List<DepartmentClassSummary> _classes = const [];
   bool _loading = true;
@@ -475,6 +477,7 @@ class _ReviewSheet extends StatefulWidget {
 
 class _ReviewSheetState extends State<_ReviewSheet> {
   final TextEditingController _notes = TextEditingController();
+  final Map<String, String> _grades = {};
   final Set<String> _completedSteps = <String>{};
   final Set<String> _criticalFailures = <String>{};
   bool _attested = false;
@@ -507,6 +510,20 @@ class _ReviewSheetState extends State<_ReviewSheet> {
       return;
     }
 
+    final grading = widget.item.reviewStage == 'SUPERVISOR'
+        ? null
+        : widget.item.assignmentGrading;
+    final values = <String, String>{};
+    for (final field in grading?.fields ?? const <AssignmentGradeField>[]) {
+      final value = (_grades[field.id] ?? '').trim();
+      final error = field.validate(value, approving: result == 'APPROVED');
+      if (error != null) {
+        setState(() => _error = error);
+        return;
+      }
+      if (value.isNotEmpty) values[field.id] = value;
+    }
+
     setState(() {
       _saving = true;
       _error = null;
@@ -526,6 +543,7 @@ class _ReviewSheetState extends State<_ReviewSheet> {
             )
             .toList(growable: false),
         criticalFailuresTriggered: _criticalFailures.toList(growable: false),
+        gradingValues: grading == null ? null : values,
       );
       if (mounted) Navigator.of(context).pop(true);
     } on ResponderRoadmapApiException catch (e) {
@@ -533,6 +551,45 @@ class _ReviewSheetState extends State<_ReviewSheet> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Widget _gradeInput(AssignmentGradeField field) {
+    final choices = field.choices;
+    final minimum = field.minimum;
+    final decoration = InputDecoration(
+      labelText: '${field.label}${field.required ? ' (required for approval)' : ' (optional)'}',
+      helperText: minimum == null ? null : 'Pass at $minimum%',
+      suffixText: field.type == 'PERCENT' ? '%' : null,
+    );
+    if (choices != null) {
+      return DropdownButtonFormField<String>(
+        key: ValueKey('assignment-grade-${field.id}'),
+        initialValue: _grades[field.id],
+        isExpanded: true,
+        decoration: decoration,
+        items: [
+          for (final choice in choices)
+            DropdownMenuItem(value: choice, child: Text(choice)),
+        ],
+        onChanged: _saving
+            ? null
+            : (value) => setState(() => _grades[field.id] = value ?? ''),
+      );
+    }
+    return TextFormField(
+      key: ValueKey('assignment-grade-${field.id}'),
+      initialValue: _grades[field.id],
+      enabled: !_saving,
+      maxLength: field.isNumeric ? null : 500,
+      keyboardType: field.isNumeric
+          ? TextInputType.numberWithOptions(
+              decimal: field.type != 'SCORE_1_10',
+              signed: field.type == 'NUMBER',
+            )
+          : TextInputType.text,
+      decoration: decoration,
+      onChanged: (value) => _grades[field.id] = value,
+    );
   }
 
   @override
@@ -633,6 +690,34 @@ class _ReviewSheetState extends State<_ReviewSheet> {
               ),
             ],
             const SizedBox(height: 12),
+            if (item.assignmentGrading case final grading?) ...[
+              if (item.recordedGrades.isNotEmpty)
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('Recorded grades'),
+                  children: [
+                    for (final attempt in item.recordedGrades)
+                      ListTile(
+                        title: Text(attempt.reviewer),
+                        subtitle: Text([
+                          for (final field in grading.fields)
+                            if (attempt.values[field.id] case final value?)
+                              '${field.label}: ${field.display(value)}',
+                        ].join(' · ')),
+                      ),
+                  ],
+                ),
+              if (item.reviewStage != 'SUPERVISOR') ...[
+                Text('${grading.name} grades',
+                    style: Theme.of(context).textTheme.titleMedium),
+                for (final field in grading.fields)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: _gradeInput(field),
+                  ),
+                const SizedBox(height: 12),
+              ],
+            ],
             TextField(
               controller: _notes,
               minLines: 2,
