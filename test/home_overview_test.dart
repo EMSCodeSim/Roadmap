@@ -72,10 +72,18 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Career goal'), findsOneWidget);
-      expect(find.text('Next best step'), findsOneWidget);
-      expect(find.text('Needs attention'), findsOneWidget);
-      expect(find.text('Credentials'), findsOneWidget);
+      expect(find.text('Shift calendar'), findsOneWidget);
+      for (final title in ['Career goal', 'Next best step', 'Needs attention', 'Credentials']) {
+        await tester.scrollUntilVisible(
+          find.text(title),
+          150,
+          scrollable: find.descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(find.text(title), findsOneWidget);
+      }
       expect(find.text('YOUR CAREER'), findsNothing);
       expect(find.text('Add detailed career history'), findsNothing);
       expect(find.text('Unfinished records'), findsNothing);
