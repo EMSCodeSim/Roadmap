@@ -11,8 +11,9 @@ import 'package:firepath/state/app_state.dart';
 
 /// Private personal rotation and read-only, member-scoped deadlines.
 class HomeShiftCalendar extends StatefulWidget {
-  const HomeShiftCalendar({super.key, this.expanded = false});
+  const HomeShiftCalendar({super.key, this.expanded = false, this.refreshRevision = 0});
   final bool expanded;
+  final int refreshRevision;
 
   @override
   State<HomeShiftCalendar> createState() => _HomeShiftCalendarState();
@@ -52,6 +53,16 @@ class _HomeShiftCalendarState extends State<HomeShiftCalendar> with WidgetsBindi
       _loading = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _loadAssignments();
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeShiftCalendar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.refreshRevision != oldWidget.refreshRevision) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) { _loadRotation(); _loadAssignments(); }
       });
     }
   }
@@ -269,7 +280,7 @@ class _HomeShiftCalendarState extends State<HomeShiftCalendar> with WidgetsBindi
           ]),
           TextButton(onPressed: () => setState(() { _selected = today; _month = DateTime.utc(today.year, today.month); }), child: const Text('Today')),
           Row(children: [for (final name in const ['S','M','T','W','T','F','S']) Expanded(child: Center(child: Text(name)))]),
-          GridView.count(crossAxisCount: 7, shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), childAspectRatio: 0.95,
+          GridView.count(crossAxisCount: 7, shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), mainAxisExtent: 48,
             children: [
               for (var i = 0; i < leading; i++) const SizedBox.shrink(),
               for (var i = 1; i <= count; i++) _dayCell(DateTime.utc(_month.year, _month.month, i), deadlines, opensCalendar: false),
@@ -320,8 +331,8 @@ class _RotationDialog extends StatefulWidget {
 class _RotationDialogState extends State<_RotationDialog> {
   late DateTime _anchor = widget.initial?.anchor ?? shiftDay(DateTime.now());
   late String _pattern = widget.initial?.pattern ?? '110000';
-  late String _preset = PersonalShiftRotation.patterns.entries
-      .where((x) => x.value == _pattern).map((x) => x.key).firstOrNull ?? 'Custom';
+  late String _preset = PersonalShiftRotation.patterns.keys.firstWhere(
+      (key) => PersonalShiftRotation.patterns[key] == _pattern, orElse: () => 'Custom');
   late final _custom = TextEditingController(text: _pattern);
 
   @override
