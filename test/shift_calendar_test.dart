@@ -1,9 +1,31 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:firepath/models/certification.dart';
 import 'package:firepath/models/shift_calendar.dart';
 import 'package:firepath/services/responder_roadmap_api.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('calendar assignment requests are member-scoped and refuse mismatched sessions', () async {
+    FlutterSecureStorage.setMockInitialValues({'fireops.responderRoadmap.token.v1': 'test-token'});
+    var assignmentCalls = 0;
+    final api = ResponderRoadmapApi(client: MockClient((request) async {
+      expect(request.headers['authorization'], 'Bearer test-token');
+      if (request.url.path.endsWith('/auth/me')) {
+        return http.Response(jsonEncode({'data': {'userId': 'member-a', 'departmentId': 'department-a', 'membershipId': 'membership-a'}}), 200);
+      }
+      assignmentCalls++;
+      return http.Response(jsonEncode({'data': [{'id': 'assignment-a', 'taskBookTitle': 'Pump operator', 'dueDate': '2027-01-04'}]}), 200);
+    }));
+    expect((await api.listCalendarAssignments(userId: 'member-a', departmentId: 'department-a')).single.id, 'assignment-a');
+    await expectLater(api.listCalendarAssignments(userId: 'member-b', departmentId: 'department-a'), throwsA(isA<ResponderRoadmapApiException>()));
+    expect(assignmentCalls, 1);
+  });
+
   test('rotations cross DST, calendar years and dates before the anchor', () {
     final rotation = PersonalShiftRotation(anchor: DateTime(2026, 12, 29), pattern: '110000');
     expect(rotation.onDuty(DateTime(2026, 12, 23)), isTrue);
