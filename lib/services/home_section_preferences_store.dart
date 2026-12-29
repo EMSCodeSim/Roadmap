@@ -11,6 +11,7 @@ class HomeSectionPreferencesStore {
       : _store = store ?? LocalStore();
 
   static const List<HomeSectionPreference> defaults = [
+    HomeSectionPreference(type: HomeSectionType.shiftCalendar, visible: true),
     HomeSectionPreference(type: HomeSectionType.goal, visible: true),
     HomeSectionPreference(type: HomeSectionType.nextStep, visible: true),
     HomeSectionPreference(
@@ -41,7 +42,13 @@ class HomeSectionPreferencesStore {
         }
       }
       for (final fallback in defaults) {
-        if (seen.add(fallback.type)) parsed.add(fallback);
+        if (seen.add(fallback.type)) {
+          if (fallback.type == HomeSectionType.shiftCalendar) {
+            parsed.insert(0, fallback);
+          } else {
+            parsed.add(fallback);
+          }
+        }
       }
       return parsed;
     } catch (error) {
