@@ -57,7 +57,10 @@ void main() {
     await tester.scrollUntilVisible(
       find.byKey(const Key('home_section_toggle_jobSearch')),
       250,
-      scrollable: find.byType(ReorderableListView),
+      scrollable: find.descendant(
+        of: find.byType(ReorderableListView),
+        matching: find.byType(Scrollable),
+      ),
     );
     expect(find.text('Job search findings'), findsOneWidget);
 
