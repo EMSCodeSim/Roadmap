@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 enum HomeSectionType {
+  shiftCalendar,
   goal,
   nextStep,
   needsAttention,
@@ -13,6 +14,7 @@ enum HomeSectionType {
 
 extension HomeSectionTypeX on HomeSectionType {
   String get label => switch (this) {
+        HomeSectionType.shiftCalendar => 'Shift calendar',
         HomeSectionType.goal => 'Career goal',
         HomeSectionType.nextStep => 'Next best step',
         HomeSectionType.needsAttention => 'Needs attention',
@@ -24,6 +26,7 @@ extension HomeSectionTypeX on HomeSectionType {
       };
 
   String get description => switch (this) {
+        HomeSectionType.shiftCalendar => 'Personal work rotation, certification expirations and assignment deadlines',
         HomeSectionType.goal => 'Your current career destination and plan',
         HomeSectionType.nextStep => 'The most useful action to take next',
         HomeSectionType.needsAttention =>
@@ -40,6 +43,7 @@ extension HomeSectionTypeX on HomeSectionType {
       };
 
   IconData get icon => switch (this) {
+        HomeSectionType.shiftCalendar => Icons.calendar_month_outlined,
         HomeSectionType.goal => Icons.flag_outlined,
         HomeSectionType.nextStep => Icons.auto_awesome_outlined,
         HomeSectionType.needsAttention => Icons.notifications_active_outlined,
