@@ -11,6 +11,9 @@ import 'package:firepath/models/home_section_preference.dart';
 import 'package:firepath/pages/career/quick_log_launcher.dart';
 import 'package:firepath/pages/home/visual_home_page.dart';
 import 'package:firepath/services/home_section_preferences_store.dart';
+import 'package:firepath/services/theme.dart';
+import 'package:firepath/nav.dart';
+import 'package:go_router/go_router.dart';
 import 'package:firepath/state/app_mode_controller.dart';
 import 'package:firepath/state/app_state.dart';
 import 'package:firepath/state/department_inbox_controller.dart';
@@ -73,7 +76,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Shift calendar'), findsOneWidget);
-      for (final title in ['Career goal', 'Next best step', 'Needs attention', 'Credentials']) {
+      for (final title in ['Career goal', 'Next best step', 'Needs attention']) {
         await tester.scrollUntilVisible(
           find.text(title),
           150,
@@ -84,6 +87,11 @@ void main() {
         );
         expect(find.text(title), findsOneWidget);
       }
+      await tester.tap(find.text('Needs attention'));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.scrollUntilVisible(find.text('Credentials'), 150,
+        scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)));
+      expect(find.text('Credentials'), findsOneWidget);
       expect(find.text('YOUR CAREER'), findsNothing);
       expect(find.text('Add detailed career history'), findsNothing);
       expect(find.text('Unfinished records'), findsNothing);
@@ -119,14 +127,39 @@ void main() {
         ChangeNotifierProvider<AppState>.value(value: app),
         ChangeNotifierProvider(create: (_) => DepartmentInboxController()),
       ],
-      child: MaterialApp(home: VisualHomePage(key: key, externalLauncher: (uri) async {
-        opened.add(uri);
-        return true;
-      })),
+      child: MaterialApp(theme: lightTheme, home: Scaffold(
+        bottomNavigationBar: const SizedBox(height: 80),
+        floatingActionButton: Padding(
+          padding: const EdgeInsets.only(bottom: 20),
+          child: FloatingActionButton(key: const Key('test_home_fab'), onPressed: () {}, child: const Icon(Icons.add)),
+        ),
+        body: VisualHomePage(key: key, externalLauncher: (uri) async {
+          opened.add(uri);
+          return true;
+        }),
+      )),
     );
 
     await tester.pumpWidget(home(const ValueKey('default')));
     await tester.pump(const Duration(milliseconds: 400));
+    // The default phone layout must put all four quick picks in two rows
+    // ahead of the urgent summary without scrolling or colliding with the FAB.
+    final tiles = links.keys.map((section) =>
+      find.byKey(ValueKey('home_training_shortcut_${section.name}'))).toList();
+    for (final tile in tiles) {
+      expect(tile, findsOneWidget);
+      final box = tester.getRect(tile);
+      expect(box.width, greaterThanOrEqualTo(44));
+      expect(box.height, greaterThanOrEqualTo(44));
+      expect(box.bottom, lessThanOrEqualTo(764));
+      expect(tile.hitTestable(), findsOneWidget);
+      expect(box.overlaps(tester.getRect(find.byKey(const Key('test_home_fab')))), isFalse);
+    }
+    expect(tester.getTopLeft(tiles[0]).dy, tester.getTopLeft(tiles[1]).dy);
+    expect(tester.getTopLeft(tiles[2]).dy, tester.getTopLeft(tiles[3]).dy);
+    expect(tester.getTopLeft(tiles[2]).dy, greaterThan(tester.getTopLeft(tiles[0]).dy));
+    expect(tester.getTopLeft(tiles[0]).dx, lessThan(tester.getTopLeft(tiles[1]).dx));
+    expect(find.byKey(const ValueKey('home_career_true_true')), findsOneWidget);
     for (final entry in links.entries) {
       final tile = find.byKey(ValueKey('home_training_shortcut_${entry.key.name}'));
       await tester.scrollUntilVisible(tile, 180, scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)));
@@ -153,6 +186,80 @@ void main() {
     expect(mapping, findsOneWidget);
     expect(find.byKey(const ValueKey('home_training_shortcut_hazmatDailyQuiz')), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('compact Home remains scrollable and individually customizable at large text', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final app = AppState();
+    await tester.runAsync(() async {
+      await app.bootstrap();
+      // Hide the goal while leaving next step enabled. All other preferences stay intact.
+      final preferences = (await HomeSectionPreferencesStore().load()).map((item) =>
+        item.type == HomeSectionType.goal ? item.copyWith(visible: false) : item).toList();
+      expect(await HomeSectionPreferencesStore().save(preferences), isTrue);
+    });
+    final opened = <Uri>[];
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => AppModeController()),
+        ChangeNotifierProvider<AppState>.value(value: app),
+        ChangeNotifierProvider(create: (_) => DepartmentInboxController()),
+      ],
+      child: MaterialApp(theme: darkTheme,
+        builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(2)), child: child!),
+        home: VisualHomePage(externalLauncher: (uri) async { opened.add(uri); return true; }),
+      ),
+    ));
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Career goal'), findsNothing);
+    final scroll = find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable));
+    await tester.scrollUntilVisible(find.text('Next best step'), 150, scrollable: scroll);
+    expect(find.byKey(const ValueKey('home_career_false_true')), findsOneWidget);
+    final mapping = find.byKey(const ValueKey('home_training_shortcut_districtMappingAcademy'));
+    await tester.scrollUntilVisible(mapping, 160, scrollable: scroll);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(tester.getSize(mapping).width, greaterThan(250));
+    await tester.tap(mapping);
+    await tester.pump();
+    expect(opened.single.toString(), 'https://fireopssim.com/district-mapping-academy.html');
+    await tester.scrollUntilVisible(find.text('Training ideas'), 130, scrollable: scroll);
+    await tester.tap(find.text('Training ideas'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.scrollUntilVisible(find.text('FireOpsSim · Drill library'), 130, scrollable: scroll);
+    await tester.tap(find.text('FireOpsSim · Drill library'));
+    await tester.pump();
+    expect(opened.last.toString(), 'https://fireopssim.com/roadmap/');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('compact Start action uses canonical goal setup route when no goal exists', (tester) async {
+    final app = AppState();
+    await tester.runAsync(app.bootstrap);
+    final router = GoRouter(routes: [
+      GoRoute(path: '/', builder: (context, state) => const VisualHomePage()),
+      GoRoute(path: AppRoutes.goalSetup, builder: (context, state) => const Scaffold(body: Text('Goal setup route'))),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => AppModeController()),
+        ChangeNotifierProvider<AppState>.value(value: app),
+        ChangeNotifierProvider(create: (_) => DepartmentInboxController()),
+      ],
+      child: MaterialApp.router(routerConfig: router),
+    ));
+    await tester.pump(const Duration(milliseconds: 400));
+    final start = find.byKey(const Key('home_next_step_start'));
+    await tester.scrollUntilVisible(start, 150);
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(find.text('Goal setup route'), findsOneWidget);
   });
 
   testWidgets('Career Snapshot reflects a Quick Add save without refresh', (

@@ -213,6 +213,39 @@ class _HomeShiftCalendarState extends State<HomeShiftCalendar> with WidgetsBindi
     );
   }
 
+  Widget _compactWeekDay(DateTime day, List<CalendarDeadline> deadlines) {
+    final cs = Theme.of(context).colorScheme;
+    final onDuty = _rotation?.onDuty(day) ?? false;
+    final credential = deadlines.any((x) => x.day == day && x.kind == CalendarDeadlineKind.credential);
+    final assignment = deadlines.any((x) => x.day == day && x.kind == CalendarDeadlineKind.assignment);
+    final today = day == shiftDay(DateTime.now());
+    final states = [if (onDuty) 'On duty', if (credential) 'Certification expires', if (assignment) 'Assignment due'];
+    return Semantics(
+      label: '${MaterialLocalizations.of(context).formatFullDate(day)}${states.isEmpty ? "" : ": ${states.join(", ")}"}',
+      excludeSemantics: true,
+      child: Container(
+        width: double.infinity,
+        margin: const EdgeInsets.all(1.5),
+        constraints: const BoxConstraints(minHeight: 36),
+        decoration: BoxDecoration(
+          color: onDuty ? cs.primaryContainer : null,
+          border: today ? Border.all(color: cs.primary, width: 1.5) : null,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Text('${day.day}', style: TextStyle(color: onDuty ? cs.onPrimaryContainer : cs.onSurface,
+            fontWeight: today ? FontWeight.bold : FontWeight.normal)),
+          SizedBox(height: 6, child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            if (credential) Icon(Icons.circle, size: 5, color: cs.error),
+            if (credential && assignment) const SizedBox(width: 2),
+            if (assignment) Icon(Icons.circle, size: 5, color: cs.tertiary),
+          ])),
+        ]),
+      ),
+    );
+  }
+
   Widget _legend(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Wrap(spacing: 12, runSpacing: 5, children: [
@@ -238,28 +271,75 @@ class _HomeShiftCalendarState extends State<HomeShiftCalendar> with WidgetsBindi
         ? 'Refreshing department due dates…'
         : _failed ? 'Department dates unavailable. Refresh to retry.' : null;
     if (!widget.expanded) {
+      final theme = Theme.of(context);
+      final cs = theme.colorScheme;
+      final status = !_ready ? 'Loading schedule…' : nextDuty == null
+          ? 'Set your work rotation' : nextDuty == today
+          ? 'On duty today' : 'Next shift: ${_shortDate(context, nextDuty)}';
+      final statusText = _ready && _rotation == null
+          ? TextButton(onPressed: _editRotation,
+              style: TextButton.styleFrom(alignment: Alignment.centerLeft,
+                minimumSize: const Size(44, 44), padding: EdgeInsets.zero),
+              child: const Text('Set shift rotation'))
+          : Text(status, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800));
+      final nextDeadline = upcoming.isEmpty ? null : upcoming.first;
+      final largeText = MediaQuery.textScalerOf(context).scale(14) > 19;
+      Widget? makeDeadlineButton() {
+        if (nextDeadline == null) return null;
+        final color = _color(context, nextDeadline.kind);
+        return TextButton(
+          onPressed: () => _openDeadline(nextDeadline),
+          style: TextButton.styleFrom(foregroundColor: color,
+            minimumSize: const Size(44, 44), padding: const EdgeInsets.symmetric(horizontal: 4)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.circle, color: color, size: 8),
+            const SizedBox(width: 5),
+            Flexible(child: Text('${nextDeadline.title} due ${_shortDate(context, nextDeadline.day)}',
+              style: theme.textTheme.bodySmall?.copyWith(color: color, fontWeight: FontWeight.w700))),
+          ]),
+        );
+      }
+      final deadlineButton = makeDeadlineButton();
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Expanded(child: Text('Shift calendar', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800))),
+          Expanded(child: Text('Shift calendar', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800))),
           TextButton(onPressed: _openCalendar, child: const Text('View calendar')),
         ]),
         Card(margin: EdgeInsets.zero, child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(!_ready ? 'Loading schedule…' : nextDuty == null
-                ? 'Set your work rotation' : nextDuty == today
-                ? 'On duty today' : 'Next shift: ${_shortDate(context, nextDuty)}',
-                style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 8),
-            Row(children: [for (var i = 0; i < 7; i++) Expanded(child: Column(children: [
-              Text(const ['S','M','T','W','T','F','S'][i]),
-              SizedBox(height: 48, child: _dayCell(start.add(Duration(days: i)), deadlines, opensCalendar: true)),
-            ]))]),
+            LayoutBuilder(builder: (context, constraints) {
+              if (deadlineButton == null) return statusText;
+              if (largeText || constraints.maxWidth < 260) return Column(
+                crossAxisAlignment: CrossAxisAlignment.start, children: [statusText, deadlineButton]);
+              return Row(children: [
+                Expanded(child: statusText),
+                Flexible(child: deadlineButton),
+              ]);
+            }),
+            const SizedBox(height: 4),
+            // The whole compact week opens the full calendar, avoiding seven
+            // undersized touch targets on narrow devices. Full-day status
+            // remains readable in the accessible summary.
+            Semantics(
+              button: true,
+              label: 'Open weekly shift calendar',
+              onTap: _openCalendar,
+              child: InkWell(
+                onTap: _openCalendar, borderRadius: BorderRadius.circular(8),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  for (var i = 0; i < 7; i++) Expanded(child: Column(children: [
+                    Text(const ['S','M','T','W','T','F','S'][i], style: theme.textTheme.bodySmall),
+                    _compactWeekDay(start.add(Duration(days: i)), deadlines),
+                  ])),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 4),
             _legend(context),
-            if (overdue.isNotEmpty) Text('${overdue.length} overdue deadline(s)', style: TextStyle(color: Theme.of(context).colorScheme.error)),
-            if (upcoming.isNotEmpty) _deadlineTile(upcoming.first, today),
+            if (overdue.isNotEmpty)
+              Text('${overdue.length} overdue deadline(s)', style: TextStyle(color: cs.error)),
             if (assignmentStatus != null) Text(assignmentStatus),
-            if (_ready && _rotation == null) OutlinedButton(onPressed: _editRotation, child: const Text('Set shift rotation')),
           ]),
         )),
       ]);

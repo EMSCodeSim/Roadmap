@@ -40,6 +40,8 @@ void main() {
     expect(find.text('Next best step'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Needs attention'), 150);
     expect(find.text('Needs attention'), findsOneWidget);
+    await tester.tap(find.text('Needs attention'));
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.scrollUntilVisible(find.text('Credentials'), 200);
     expect(find.text('Credentials'), findsOneWidget);
     expect(find.text('YOUR CAREER'), findsNothing);

@@ -14,6 +14,10 @@ class HomeSectionPreferencesStore {
     HomeSectionPreference(type: HomeSectionType.shiftCalendar, visible: true),
     HomeSectionPreference(type: HomeSectionType.goal, visible: true),
     HomeSectionPreference(type: HomeSectionType.nextStep, visible: true),
+    HomeSectionPreference(type: HomeSectionType.dailyQuiz, visible: true),
+    HomeSectionPreference(type: HomeSectionType.fireDailyQuiz, visible: true),
+    HomeSectionPreference(type: HomeSectionType.hazmatDailyQuiz, visible: true),
+    HomeSectionPreference(type: HomeSectionType.districtMappingAcademy, visible: true),
     HomeSectionPreference(
       type: HomeSectionType.needsAttention,
       visible: true,
@@ -23,13 +27,35 @@ class HomeSectionPreferencesStore {
       visible: false,
     ),
     HomeSectionPreference(type: HomeSectionType.jobSearch, visible: false),
-    HomeSectionPreference(type: HomeSectionType.dailyQuiz, visible: true),
-    HomeSectionPreference(type: HomeSectionType.fireDailyQuiz, visible: true),
-    HomeSectionPreference(type: HomeSectionType.hazmatDailyQuiz, visible: true),
-    HomeSectionPreference(type: HomeSectionType.districtMappingAcademy, visible: true),
     HomeSectionPreference(type: HomeSectionType.trainingIdeas, visible: true),
     HomeSectionPreference(type: HomeSectionType.department, visible: false),
   ];
+
+  // Only migrate untouched prior defaults. Custom visibility or order is preserved.
+  static const _previousDefaultOrder = [
+    HomeSectionType.shiftCalendar,
+    HomeSectionType.goal,
+    HomeSectionType.nextStep,
+    HomeSectionType.needsAttention,
+    HomeSectionType.careerSnapshot,
+    HomeSectionType.jobSearch,
+    HomeSectionType.dailyQuiz,
+    HomeSectionType.fireDailyQuiz,
+    HomeSectionType.hazmatDailyQuiz,
+    HomeSectionType.districtMappingAcademy,
+    HomeSectionType.trainingIdeas,
+    HomeSectionType.department,
+  ];
+
+  static bool _wasUntouchedDefault(List<HomeSectionPreference> items) {
+    if (items.length != _previousDefaultOrder.length) return false;
+    final visibility = {for (final item in defaults) item.type: item.visible};
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].type != _previousDefaultOrder[i] ||
+          items[i].visible != visibility[items[i].type]) return false;
+    }
+    return true;
+  }
 
   Future<List<HomeSectionPreference>> load() async {
     try {
@@ -44,6 +70,7 @@ class HomeSectionPreferencesStore {
           parsed.add(preference);
         }
       }
+      if (_wasUntouchedDefault(parsed)) return List<HomeSectionPreference>.from(defaults);
       for (final fallback in defaults) {
         if (!seen.add(fallback.type)) continue;
         if (fallback.type == HomeSectionType.shiftCalendar) {
