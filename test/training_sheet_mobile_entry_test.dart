@@ -31,6 +31,9 @@ class _TrainingApi extends ResponderRoadmapApi {
   @override
   Future<DepartmentClassDetail> getClass(String classId) async => detailFixture(classId);
 
+  @override
+  Future<DepartmentClassDetail> getTrainingSheet(String classId) async => detailFixture(classId);
+
 
   @override
   Future<List<DepartmentClassSummary>> listClasses() async => [];
@@ -175,6 +178,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Grade individual students'), findsOneWidget);
     expect(find.text('Practice student'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('opening a sheet restores drafts, blocks review and allows explicit discard', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({});
+    final api = _TrainingApi();
+    final mode = AppModeController();
+    await mode.setDepartmentLink(DepartmentLink.fromSession(await api.currentSession()));
+    const store = TrainingSheetSkillDraftStore();
+    final key = TrainingSheetSkillDraftStore.key('department-a', 'instructor-a', 'class-a');
+    await store.save(key, [const TrainingSheetSkillDraft(
+      enrollmentId: 'member-a', requirementId: 'skill-a', result: 'PASS',
+      notes: '', expectedUpdatedAt: null,
+    )]);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ChangeNotifierProvider<AppModeController>.value(
+      value: mode,
+      child: MaterialApp(home: DepartmentClassDetailPage(classId: 'class-a', api: api)),
+    ));
+    await tester.pumpAndSettle();
+    expect(await store.load(key), hasLength(1));
+    await tester.tap(find.text('Review & instructor approval'));
+    await tester.pumpAndSettle();
+    expect(find.text('Submit or discard unfinished skill selections before reviewing the sheet.'), findsOneWidget);
+    final discard = find.text('Discard unfinished selections');
+    await tester.ensureVisible(discard);
+    await tester.tap(discard);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Discard selections'));
+    await tester.pumpAndSettle();
+    expect(await store.load(key), isEmpty);
     expect(tester.takeException(), isNull);
   });
 
