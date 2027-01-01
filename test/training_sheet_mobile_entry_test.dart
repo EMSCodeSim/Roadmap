@@ -16,10 +16,14 @@ class _InstructorMode extends AppModeController {
 }
 
 class _TrainingApi extends ResponderRoadmapApi {
-  _TrainingApi({this.failTemplates = false, this.role = 'INSTRUCTOR'});
+  _TrainingApi({this.failTemplates = false, this.role = 'INSTRUCTOR', this.pendingMutations = 0});
+  final int pendingMutations;
   final String role;
   final bool failTemplates;
   int templateReads = 0;
+
+  @override
+  Future<int> pendingClassMutationCountForClass(String classId) async => pendingMutations;
 
   @override
   Future<ResponderRoadmapSession> currentSession() async => ResponderRoadmapSession(
@@ -213,6 +217,23 @@ void main() {
     await tester.tap(find.text('Discard selections'));
     await tester.pumpAndSettle();
     expect(await store.load(key), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('saved offline changes block review of an otherwise usable class', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({});
+    final api = _TrainingApi(pendingMutations: 1);
+    final mode = AppModeController();
+    await mode.setDepartmentLink(DepartmentLink.fromSession(await api.currentSession()));
+    await tester.pumpWidget(ChangeNotifierProvider<AppModeController>.value(
+      value: mode,
+      child: MaterialApp(home: DepartmentClassDetailPage(classId: 'class-a', api: api)),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review & instructor approval'));
+    await tester.pumpAndSettle();
+    expect(find.text('This sheet has saved changes waiting to sync or review. Resolve them before approval.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -2050,6 +2050,13 @@ class ResponderRoadmapApi {
     }
   }
 
+  /// Closeout must not approve a server snapshot while this device has saved
+  /// attendance or skill changes for the same sheet waiting for review/sync.
+  Future<int> pendingClassMutationCountForClass(String classId) async {
+    final rows = await _pendingClassMutations();
+    return rows.where((row) => row['classId'] == classId).length;
+  }
+
   Future<int> pendingClassMutationCount() async {
     final rows=await _pendingClassMutations();
     return rows.length;

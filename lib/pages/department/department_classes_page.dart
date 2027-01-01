@@ -1259,12 +1259,28 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
     });
   }
 
-  Future<void> _reviewAndFinish() async {
-    if (_detail == null || _busy || !_canManage) return;
+  Future<bool> _hasUnfinishedCloseoutWork() async {
     if (_skillDrafts.isNotEmpty) {
       _showChecklistMessage('Submit or discard unfinished skill selections before reviewing the sheet.');
-      return;
+      return true;
     }
+    try {
+      final pending = await _api.pendingClassMutationCountForClass(widget.classId);
+      if (!mounted) return true;
+      if (pending > 0) {
+        _showChecklistMessage('This sheet has saved changes waiting to sync or review. Resolve them before approval.');
+        return true;
+      }
+    } catch (_) {
+      if (mounted) _showChecklistMessage('Unable to verify pending sheet changes. Review sync and try again.');
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _reviewAndFinish() async {
+    if (_detail == null || _busy || !_canManage) return;
+    if (await _hasUnfinishedCloseoutWork() || !mounted) return;
     late final DepartmentClassDetail detail;
     late final DepartmentCloseValidation validation;
     try {
@@ -2072,10 +2088,8 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
   Future<void> _closeAndApproveTraining() async {
     final detail = _detail;
     if (detail == null || _busy || !_canManage || detail.instructorApprovedAt != null) return;
-    if (_skillDrafts.isNotEmpty) {
-      _showChecklistMessage('Submit or discard unfinished skill selections before approval.');
-      return;
-    }
+    if (await _hasUnfinishedCloseoutWork() || !mounted) return;
+    if (_busy) return;
     setState(() { _busy = true; _error = null; });
     try {
       _setDetail(await _api.approveTrainingSheet(detail.id));
