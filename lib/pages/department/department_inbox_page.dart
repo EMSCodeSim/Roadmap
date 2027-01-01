@@ -145,7 +145,9 @@ class _DepartmentInboxPageState extends State<DepartmentInboxPage> {
 
   String _destinationLabel(DepartmentInboxTarget? target) {
     if (target == null) return 'Exact record unavailable';
-    if (target.kind == DepartmentInboxTargetKind.webOnly) return 'Web dashboard';
+    if (target.kind == DepartmentInboxTargetKind.webOnly) {
+      return target.webPath == '/enrollment' ? 'Review pending requests on web' : 'Open web dashboard';
+    }
     return 'Open';
   }
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:firepath/pages/department/department_classes_page.dart';
 import 'package:firepath/pages/department/department_review_page.dart';
@@ -13,10 +14,12 @@ enum DepartmentInboxTargetKind { assignment, review, trainingSheet, webOnly }
 /// Interpret only known server-owned relative paths. Never navigate to an
 /// arbitrary path or treat the last path segment of an unrelated URL as an ID.
 class DepartmentInboxTarget {
-  const DepartmentInboxTarget(this.kind, this.id);
+  const DepartmentInboxTarget(this.kind, this.id, {this.webPath, this.workItemId});
 
   final DepartmentInboxTargetKind kind;
   final String id;
+  final String? webPath;
+  final String? workItemId;
 
   String get key => '${kind.name}:$id';
 
@@ -80,13 +83,23 @@ class DepartmentInboxTarget {
       case 'RMS_ENTRY':
         if (target?.kind == DepartmentInboxTargetKind.assignment) {
           // Department-wide Task Book RMS closeout has no mobile equivalent.
-          return DepartmentInboxTarget(DepartmentInboxTargetKind.webOnly, item.targetId);
+          if (item.href != '/assignments/${Uri.encodeComponent(item.targetId)}') return null;
+          return DepartmentInboxTarget(DepartmentInboxTargetKind.webOnly, item.targetId, webPath: item.href, workItemId: item.id);
         }
         return target?.kind == DepartmentInboxTargetKind.trainingSheet ? target : null;
       case 'MEMBER_APPROVAL':
+        // The official enrollment page lists pending requests; it does not
+        // support an exact request focus parameter.
+        if (item.href != '/enrollment' || !_validId(item.targetId)) return null;
+        return DepartmentInboxTarget(DepartmentInboxTargetKind.webOnly, item.targetId, webPath: item.href, workItemId: item.id);
       case 'ROLE_APPROVAL':
-        // The mobile app does not provide these exact officer detail screens.
-        return DepartmentInboxTarget(DepartmentInboxTargetKind.webOnly, item.targetId);
+        final ids = item.targetId.split(':');
+        if (ids.length != 2 || ids.any((id) => !_validId(id))) return null;
+        final expected = Uri(path: '/qualifications', queryParameters: {
+          'member': ids[0], 'role': ids[1],
+        }).toString();
+        if (item.href != expected) return null;
+        return DepartmentInboxTarget(DepartmentInboxTargetKind.webOnly, item.targetId, webPath: expected, workItemId: item.id);
       default:
         return null;
     }
@@ -156,11 +169,13 @@ class DepartmentInboxResolution {
     this.assignment,
     this.reviews,
     this.classId,
+    this.webUri,
   });
 
   final DepartmentTaskBookAssignment? assignment;
   final List<DepartmentReviewItem>? reviews;
   final String? classId;
+  final Uri? webUri;
 }
 
 class DepartmentActionUnavailable implements Exception {
@@ -195,7 +210,7 @@ Future<DepartmentInboxResolution> resolveDepartmentInboxTarget(
       }
       final reviews = await api.listReviewQueue();
       if (!reviews.any((review) => review.id == target.id)) {
-        throw const DepartmentActionUnavailable('This evaluation is no longer assigned to you. It may have been completed or reassigned.');
+        throw const DepartmentActionUnavailable('This evaluation is no longer in your review queue. It may be completed, reassigned, or a web-only follow-up.');
       }
       result = DepartmentInboxResolution(reviews: reviews);
       break;
@@ -210,7 +225,24 @@ Future<DepartmentInboxResolution> resolveDepartmentInboxTarget(
       result = DepartmentInboxResolution(classId: detail.id);
       break;
     case DepartmentInboxTargetKind.webOnly:
-      throw const DepartmentActionUnavailable('This action is available on the Responder Roadmap web dashboard, not in this app yet.');
+      // Re-read the scoped queue; never launch a stale or untrusted path.
+      final queue = await api.getWorkQueue();
+      final current = queue.items
+          .where((item) => item.id == target.workItemId)
+          .map(DepartmentInboxTarget.fromWorkItem)
+          .whereType<DepartmentInboxTarget>()
+          .where((item) => item.key == target.key && item.webPath == target.webPath)
+          .firstOrNull;
+      if (current?.webPath == null) {
+        throw const DepartmentActionUnavailable('This web dashboard action is no longer available. Refresh the inbox.');
+      }
+      final uri = Uri.parse(ResponderRoadmapApi.dashboardUrl).resolve(current!.webPath!);
+      if (uri.scheme != 'https' || uri.host != 'responderroadmap.com' ||
+          uri.hasPort || uri.userInfo.isNotEmpty || uri.hasFragment) {
+        throw const DepartmentActionUnavailable('This web dashboard link is unavailable.');
+      }
+      result = DepartmentInboxResolution(webUri: uri);
+      break;
   }
   await verify();
   return result;
@@ -239,6 +271,13 @@ Future<void> openDepartmentInboxTarget(
   try {
     final resolution = await resolveDepartmentInboxTarget(target, scope, api ?? ResponderRoadmapApi());
     if (!context.mounted || !scope.matchesLink(mode.departmentLink)) return;
+    final webUri = resolution.webUri;
+    if (webUri != null) {
+      if (!await launchUrl(webUri, mode: LaunchMode.externalApplication)) {
+        message('Could not open the web dashboard. Try again in your browser.');
+      }
+      return;
+    }
     final Widget page;
     if (resolution.assignment != null) {
       page = DepartmentTaskBookPage(assignment: resolution.assignment!);
