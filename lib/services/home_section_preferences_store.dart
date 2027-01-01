@@ -48,13 +48,32 @@ class HomeSectionPreferencesStore {
   ];
 
   static bool _wasUntouchedDefault(List<HomeSectionPreference> items) {
-    if (items.length != _previousDefaultOrder.length) return false;
     final visibility = {for (final item in defaults) item.type: item.visible};
-    for (var i = 0; i < items.length; i++) {
-      if (items[i].type != _previousDefaultOrder[i] ||
-          items[i].visible != visibility[items[i].type]) return false;
+    // Exact untouched historical defaults before either shift calendar (#230)
+    // or the additional shortcuts (#231) are safe to migrate too.
+    const additions = {
+      HomeSectionType.fireDailyQuiz,
+      HomeSectionType.hazmatDailyQuiz,
+      HomeSectionType.districtMappingAcademy,
+    };
+    for (final includesShift in [true, false]) {
+      for (final includesShortcuts in [true, false]) {
+        final order = _previousDefaultOrder.where((type) =>
+          (includesShift || type != HomeSectionType.shiftCalendar) &&
+          (includesShortcuts || !additions.contains(type)),
+        ).toList();
+        if (items.length != order.length) continue;
+        var matches = true;
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].type != order[i] || items[i].visible != visibility[items[i].type]) {
+            matches = false;
+            break;
+          }
+        }
+        if (matches) return true;
+      }
     }
-    return true;
+    return false;
   }
 
   Future<List<HomeSectionPreference>> load() async {

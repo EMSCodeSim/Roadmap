@@ -89,8 +89,19 @@ void main() {
     final old = oldOrder.map((type) => defaults[type]!).toList();
     final storage = _MemoryHomeLocalStore(old.map((item) => item.toJson()).toList());
     final store = HomeSectionPreferencesStore(store: storage);
-    expect((await store.load()).map((item) => item.toJson()),
-      HomeSectionPreferencesStore.defaults.map((item) => item.toJson()));
+    final expected = HomeSectionPreferencesStore.defaults.map((item) => item.toJson());
+    expect((await store.load()).map((item) => item.toJson()), expected);
+    const introducedShortcuts = {HomeSectionType.fireDailyQuiz,
+      HomeSectionType.hazmatDailyQuiz, HomeSectionType.districtMappingAcademy};
+    for (final includesShift in [true, false]) {
+      for (final includesShortcuts in [true, false]) {
+        final historical = old.where((item) =>
+          (includesShift || item.type != HomeSectionType.shiftCalendar) &&
+          (includesShortcuts || !introducedShortcuts.contains(item.type))).toList();
+        expect(await store.save(historical), isTrue);
+        expect((await store.load()).map((item) => item.toJson()), expected);
+      }
+    }
 
     // Goal visibility and custom reordering are not overwritten.
     final customized = old.map((item) => item.type == HomeSectionType.goal
@@ -173,6 +184,10 @@ void main() {
     expect(find.text('Shift calendar'), findsOneWidget);
     expect(find.text('Career goal'), findsOneWidget);
     expect(find.text('Next best step'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Needs attention'), 220,
+      scrollable: find.descendant(of: find.byType(ReorderableListView), matching: find.byType(Scrollable)),
+    );
     expect(find.text('Needs attention'), findsOneWidget);
 
     await tester.scrollUntilVisible(
