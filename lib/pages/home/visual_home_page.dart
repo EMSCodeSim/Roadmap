@@ -11,6 +11,7 @@ import 'package:firepath/pages/career/quick_log_launcher.dart';
 import 'package:firepath/services/career_record_store.dart';
 import 'package:firepath/services/certification_urgency.dart';
 import 'package:firepath/services/home_section_preferences_store.dart';
+import 'package:firepath/services/home_training_recommendations.dart';
 import 'package:firepath/services/theme.dart';
 import 'package:firepath/state/app_mode_controller.dart';
 import 'package:firepath/state/app_state.dart';
@@ -32,13 +33,14 @@ class VisualHomePage extends StatefulWidget {
   State<VisualHomePage> createState() => _VisualHomePageState();
 }
 
-class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAliveClientMixin {
+class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   final CareerRecordStore _recordStore = CareerRecordStore();
   final HomeSectionPreferencesStore _homeSectionStore = HomeSectionPreferencesStore();
 
   List<CareerRecord> _records = const [];
   int _recordLoadRevision = 0;
   int _calendarRefreshRevision = 0;
+  DateTime? _lastRecommendationDay;
   List<HomeSectionPreference> _homeSections = List<HomeSectionPreference>.from(HomeSectionPreferencesStore.defaults);
 
   @override
@@ -47,6 +49,7 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     QuickLogLauncher.recordRevision.addListener(_loadRecords);
     _loadRecords();
     _loadHomeSections();
@@ -54,8 +57,20 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     QuickLogLauncher.recordRevision.removeListener(_loadRecords);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !mounted) return;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (_lastRecommendationDay != today) {
+      // Recompute after a new local day without any timer, network, or alert.
+      setState(() {});
+    }
   }
 
   Future<void> _loadRecords() async {
@@ -94,6 +109,7 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
 
     final credentials = CertificationUrgency.urgent(app.certifications, withinDays: 90);
     final now = DateTime.now();
+    _lastRecommendationDay = DateTime(now.year, now.month, now.day);
     final monthRecords = _records.where((record) => record.date.year == now.year && record.date.month == now.month).toList();
     final monthHours = monthRecords.fold<double>(0, (total, record) => total + (record.hours ?? 0));
     final currentCredentialCount = app.certifications.where((c) => c.status == CertificationStatus.current).length;
@@ -157,6 +173,18 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
     final visible = _homeSections.where((item) =>
       item.visible && (item.type != HomeSectionType.department || hasDepartment),
     ).map((item) => item.type).toList();
+    final suggestion = HomeTrainingRecommendations.choose(
+      profile: app.profile,
+      goalId: visible.contains(HomeSectionType.goal) ? app.selectedGoal?.id : null,
+      goalTitle: visible.contains(HomeSectionType.goal) ? app.selectedGoal?.title : null,
+      goalCategory: visible.contains(HomeSectionType.goal) ? app.selectedGoal?.category : null,
+      nextRequirement: visible.contains(HomeSectionType.nextStep)
+          ? nextStep?.requirement.name : null,
+      certifications: app.certifications,
+      records: _records,
+      enabled: visible,
+      now: now,
+    );
     final sections = <Widget>[];
     var cursor = 0;
     while (cursor < visible.length) {
@@ -173,6 +201,8 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
         sections.add(_DailyTrainingGrid(
           key: ValueKey('home_training_group_${shortcuts.first.name}'),
           sections: shortcuts, onOpen: _openExternal,
+          suggestion: suggestion != null && shortcuts.contains(suggestion.section)
+              ? suggestion : null,
         ));
       } else {
         sections.add(sectionWidgets[type] ?? const SizedBox.shrink());
@@ -584,9 +614,10 @@ class _SimpleHomeCard extends StatelessWidget {
 
 /// Adjacent shortcut preferences form a grid; individually reordered items remain in their chosen position.
 class _DailyTrainingGrid extends StatelessWidget {
-  const _DailyTrainingGrid({super.key, required this.sections, required this.onOpen});
+  const _DailyTrainingGrid({super.key, required this.sections, required this.onOpen, this.suggestion});
   final List<HomeSectionType> sections;
   final Future<void> Function(Uri) onOpen;
+  final HomeTrainingSuggestion? suggestion;
 
   @override
   Widget build(BuildContext context) {
@@ -596,7 +627,8 @@ class _DailyTrainingGrid extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Expanded(child: Text('Daily training', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900))),
-        if (!largeText) Text('Quick picks', style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w800)),
+        if (!largeText) Text(suggestion == null ? 'Quick picks' : "Today's pick ★",
+          style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w800)),
       ]),
       const SizedBox(height: 8),
       LayoutBuilder(builder: (context, constraints) {
@@ -607,6 +639,7 @@ class _DailyTrainingGrid extends StatelessWidget {
             SizedBox(width: tileWidth, child: _HomeTrainingShortcut(
               key: ValueKey('home_training_shortcut_${section.name}'),
               section: section, onOpen: () => onOpen(section.trainingShortcutUri!),
+              suggestion: suggestion?.section == section ? suggestion : null,
             )),
         ]);
       }),
@@ -615,9 +648,10 @@ class _DailyTrainingGrid extends StatelessWidget {
 }
 
 class _HomeTrainingShortcut extends StatelessWidget {
-  const _HomeTrainingShortcut({super.key, required this.section, required this.onOpen});
+  const _HomeTrainingShortcut({super.key, required this.section, required this.onOpen, this.suggestion});
   final HomeSectionType section;
   final VoidCallback onOpen;
+  final HomeTrainingSuggestion? suggestion;
 
   @override
   Widget build(BuildContext context) {
@@ -632,21 +666,32 @@ class _HomeTrainingShortcut extends StatelessWidget {
       _ => (section.label, section.description, cs.secondary),
     };
     final surface = Color.alphaBlend(accent.withValues(alpha: dark ? 0.16 : 0.09), cs.surface);
-    return Semantics(label: section.label, hint: section.description, button: true, onTap: onOpen,
+    final recommended = suggestion != null;
+    return Semantics(label: recommended ? "${section.label}. Today's pick" : section.label,
+      hint: recommended ? suggestion!.reason : section.description, button: true, onTap: onOpen,
       child: ExcludeSemantics(child: Card(
         margin: EdgeInsets.zero, color: surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.lg),
-          side: BorderSide(color: accent.withValues(alpha: dark ? 0.55 : 0.22))),
+          side: BorderSide(color: accent.withValues(alpha: recommended ? 0.85 : (dark ? 0.55 : 0.22)),
+            width: recommended ? 2 : 1)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(onTap: onOpen, child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 78, minWidth: 44),
           child: Padding(padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [Icon(section.icon, color: accent, size: 23), const Spacer(),
+                if (recommended) ...[
+                  Tooltip(
+                    key: const Key('home_today_training_pick'),
+                    message: "Today's pick: ${suggestion!.reason}",
+                    child: Icon(Icons.star_rounded, color: accent, size: 18),
+                  ),
+                  const SizedBox(width: 5),
+                ],
                 Icon(Icons.open_in_new_rounded, color: accent, size: 16)]),
               const SizedBox(height: 3),
               Text(title, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900)),
-              Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+              Text(suggestion?.shortReason ?? subtitle, style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
             ]),
           ),
         )),

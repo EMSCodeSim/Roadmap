@@ -8,6 +8,9 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:firepath/models/home_section_preference.dart';
+import 'package:firepath/models/career_path.dart';
+import 'package:firepath/models/user_profile.dart';
+import 'package:firepath/models/certification.dart';
 import 'package:firepath/pages/career/quick_log_launcher.dart';
 import 'package:firepath/pages/home/visual_home_page.dart';
 import 'package:firepath/services/home_section_preferences_store.dart';
@@ -201,6 +204,8 @@ void main() {
     expect(tester.getTopLeft(tiles[2]).dy, greaterThan(tester.getTopLeft(tiles[0]).dy));
     expect(tester.getTopLeft(tiles[0]).dx, lessThan(tester.getTopLeft(tiles[1]).dx));
     expect(find.byKey(const ValueKey('home_career_true_true')), findsOneWidget);
+    expect(find.byKey(const Key('home_today_training_pick')), findsOneWidget);
+    expect(opened, isEmpty, reason: 'Recommendations must never launch a website automatically');
     for (final entry in links.entries) {
       final tile = find.byKey(ValueKey('home_training_shortcut_${entry.key.name}'));
       await tester.scrollUntilVisible(tile, 180, scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)));
@@ -226,6 +231,106 @@ void main() {
     await tester.scrollUntilVisible(mapping, 180, scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)));
     expect(mapping, findsOneWidget);
     expect(find.byKey(const ValueKey('home_training_shortcut_hazmatDailyQuiz')), findsNothing);
+    expect(find.byKey(const Key('home_today_training_pick')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('personal recommendation follows the existing shortcut, profile, and saved preferences', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final app = AppState();
+    await tester.runAsync(() async {
+      await app.bootstrap();
+      await app.completeOnboarding(
+        profile: UserProfile.empty().copyWith(currentRoles: ['EMT'], careerPath: CareerPath.ems),
+        certifications: [Certification.empty(id: 'bls-fixture').copyWith(name: 'BLS', doesNotExpire: true)],
+      );
+      await app.setPrimaryGoal('ems_paramedic');
+    });
+    final opened = <Uri>[];
+    final marker = find.byKey(const Key('home_today_training_pick'));
+    final ems = find.byKey(const ValueKey('home_training_shortcut_dailyQuiz'));
+    Future<void> showHome(String session) async {
+      await tester.pumpWidget(MultiProvider(
+        providers: [
+          ChangeNotifierProvider(create: (_) => AppModeController()),
+          ChangeNotifierProvider<AppState>.value(value: app),
+          ChangeNotifierProvider(create: (_) => DepartmentInboxController()),
+        ],
+        child: MaterialApp(key: ValueKey(session), theme: _homeTestTheme(),
+          home: Scaffold(
+            bottomNavigationBar: const SizedBox(height: 80),
+            floatingActionButton: Padding(
+              padding: const EdgeInsets.only(bottom: 20),
+              child: FloatingActionButton(key: const Key('personal_home_fab'), onPressed: () {}, child: const Icon(Icons.add)),
+            ),
+            body: VisualHomePage(externalLauncher: (uri) async { opened.add(uri); return true; }),
+          ),
+        ),
+      ));
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+    Finder scroll() => find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable));
+
+    await showHome('personal-default');
+    expect(find.text('Shift calendar'), findsOneWidget);
+    expect(find.text('Career goal'), findsOneWidget);
+    expect(find.text('Next best step'), findsOneWidget);
+    expect(marker, findsOneWidget);
+    expect(find.descendant(of: ems, matching: marker), findsOneWidget);
+    expect(ems.hitTestable(), findsOneWidget);
+    expect(tester.getRect(ems).overlaps(tester.getRect(find.byKey(const Key('personal_home_fab')))), isFalse);
+    expect(opened, isEmpty);
+    await tester.tap(ems);
+    await tester.pump();
+    expect(opened.single.toString(), 'https://emscodesim.com/quiz/');
+
+    // Keep a deliberately reordered EMS shortcut in its new position.
+    await tester.runAsync(() async {
+      final store = HomeSectionPreferencesStore();
+      final items = await store.load();
+      final index = items.indexWhere((item) => item.type == HomeSectionType.dailyQuiz);
+      final moved = items.removeAt(index);
+      final attention = items.indexWhere((item) => item.type == HomeSectionType.needsAttention);
+      items.insert(attention + 1, moved);
+      expect(await store.save(items), isTrue);
+    });
+    await showHome('personal-reordered');
+    await tester.scrollUntilVisible(ems, 130, scrollable: scroll());
+    expect(find.descendant(of: ems, matching: marker), findsOneWidget);
+    expect(marker, findsOneWidget);
+    expect(opened.length, 1);
+
+    // Hiding the personalized pick never resurrects that shortcut. Another
+    // enabled tile can be suggested, and hiding all suppresses the suggestion.
+    await tester.runAsync(() async {
+      final store = HomeSectionPreferencesStore();
+      final items = await store.load();
+      expect(await store.save(items.map((item) =>
+        item.type == HomeSectionType.dailyQuiz ? item.copyWith(visible: false) : item).toList()), isTrue);
+    });
+    await showHome('personal-hidden');
+    final fire = find.byKey(const ValueKey('home_training_shortcut_fireDailyQuiz'));
+    await tester.scrollUntilVisible(fire, 130, scrollable: scroll());
+    expect(ems, findsNothing);
+    expect(marker, findsOneWidget);
+    expect(opened.length, 1);
+    await tester.runAsync(() async {
+      final store = HomeSectionPreferencesStore();
+      final items = await store.load();
+      expect(await store.save(items.map((item) =>
+        item.type.trainingShortcutUri != null ? item.copyWith(visible: false) : item).toList()), isTrue);
+    });
+    await showHome('personal-all-hidden');
+    await tester.scrollUntilVisible(find.text('Needs attention'), 130, scrollable: scroll());
+    expect(find.text('Daily training'), findsNothing);
+    expect(marker, findsNothing);
+    expect(opened.length, 1);
     expect(tester.takeException(), isNull);
   });
 
@@ -266,6 +371,7 @@ void main() {
     await tester.scrollUntilVisible(mapping, 160, scrollable: scroll);
     await tester.pump(const Duration(milliseconds: 350));
     expect(tester.getSize(mapping).width, greaterThan(250));
+    expect(find.byKey(const Key('home_today_training_pick')), findsOneWidget);
     await tester.tap(mapping);
     await tester.pump();
     expect(opened.single.toString(), 'https://fireopssim.com/district-mapping-academy.html');
