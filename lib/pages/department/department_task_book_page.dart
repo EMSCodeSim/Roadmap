@@ -8,10 +8,12 @@ import 'package:firepath/state/department_inbox_controller.dart';
 
 class DepartmentTaskBookPage extends StatefulWidget {
   final DepartmentTaskBookAssignment assignment;
+  final ResponderRoadmapApi? api;
 
   const DepartmentTaskBookPage({
     super.key,
     required this.assignment,
+    this.api,
   });
 
   @override
@@ -19,7 +21,7 @@ class DepartmentTaskBookPage extends StatefulWidget {
 }
 
 class _DepartmentTaskBookPageState extends State<DepartmentTaskBookPage> {
-  final ResponderRoadmapApi _api = ResponderRoadmapApi();
+  late final ResponderRoadmapApi _api = widget.api ?? ResponderRoadmapApi();
   late DepartmentTaskBookAssignment _assignment = widget.assignment;
   bool _refreshing = false;
 
@@ -44,11 +46,17 @@ class _DepartmentTaskBookPageState extends State<DepartmentTaskBookPage> {
     final updated = await showModalBottomSheet<DepartmentTaskBookAssignment>(
       context: context,
       isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => _RequirementSheet(
-        assignment: _assignment,
-        requirement: requirement,
-        api: _api,
+      useSafeArea: true,
+      isDismissible: false,
+      enableDrag: false,
+      showDragHandle: false,
+      builder: (context) => FractionallySizedBox(
+        heightFactor: .94,
+        child: _RequirementSheet(
+          assignment: _assignment,
+          requirement: requirement,
+          api: _api,
+        ),
       ),
     );
     if (updated != null && mounted) {
@@ -59,16 +67,12 @@ class _DepartmentTaskBookPageState extends State<DepartmentTaskBookPage> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    DepartmentRequirement? nextRequirement;
-    for (final section in _assignment.sections) {
-      for (final requirement in section.requirements) {
-        if (requirement.canSubmit) {
-          nextRequirement = requirement;
-          break;
-        }
-      }
-      if (nextRequirement != null) break;
-    }
+    final available = _assignment.sections
+        .expand((section) => section.requirements)
+        .where((requirement) => requirement.canSubmit);
+    // Corrections first; don't send a member into an unrelated new task.
+    final nextRequirement = available.where((r) => r.completionStatus == 'RETURNED').firstOrNull
+        ?? available.firstOrNull;
     return Scaffold(
       appBar: AppBar(
         title: Text(_assignment.taskBookTitle),
@@ -223,9 +227,11 @@ class _DepartmentTaskBookPageState extends State<DepartmentTaskBookPage> {
                       ],
                       const SizedBox(height: 10),
                       OutlinedButton.icon(
-                        onPressed: () => _openRequirement(nextRequirement!),
+                        onPressed: () => _openRequirement(nextRequirement),
                         icon: const Icon(Icons.arrow_forward_rounded),
-                        label: const Text('Open requirement'),
+                        label: Text(nextRequirement.completionStatus == 'RETURNED'
+                            ? 'Correct and resubmit'
+                            : 'Work on requirement'),
                       ),
                     ],
                   ),
@@ -245,7 +251,7 @@ class _DepartmentTaskBookPageState extends State<DepartmentTaskBookPage> {
                 margin: const EdgeInsets.only(bottom: 12),
                 clipBehavior: Clip.antiAlias,
                 child: ExpansionTile(
-                  initiallyExpanded: true,
+                  initiallyExpanded: section.requirements.any((r) => r.canSubmit),
                   title: Text(
                     section.title,
                     style: const TextStyle(fontWeight: FontWeight.w900),
@@ -392,8 +398,17 @@ class _RequirementSheetState extends State<_RequirementSheet> {
       );
 
   bool get _readyToSubmit =>
-      _memberAttested && _allStepsChecked &&
+      widget.requirement.canSubmit && _memberAttested && _allStepsChecked &&
       (!widget.requirement.evaluatorSignOffRequired || _evaluatorId != null);
+
+  String get _nextAction {
+    if (!_allStepsChecked) return 'Confirm all completed steps.';
+    if (widget.requirement.evaluatorSignOffRequired && _evaluatorId == null) {
+      return _loadingEvaluators ? 'Loading approved evaluators…' : 'Choose an approved evaluator.';
+    }
+    if (!_memberAttested) return 'Confirm your completion.';
+    return 'Ready to submit.';
+  }
 
   @override
   void dispose() {
@@ -489,11 +504,20 @@ class _RequirementSheetState extends State<_RequirementSheet> {
         .clamp(1, requirement.repetitionsRequired)
         .toInt();
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 4, 16, 20 + viewInsets.bottom),
-      child: SingleChildScrollView(
+    final actionLabel = requirement.completionStatus == 'RETURNED'
+        ? 'Resubmit Corrections'
+        : requirement.evaluatorSignOffRequired || requirement.supervisorApprovalRequired
+            ? 'Submit for Department Review'
+            : 'Record Completion';
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _closeRequirement();
+      },
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 4, 16, viewInsets.bottom),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -515,7 +539,14 @@ class _RequirementSheetState extends State<_RequirementSheet> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const Divider(),
+            Expanded(
+              child: SingleChildScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
             _StatusChip(status: _requirementStatus(requirement)),
             if (requirement.repetitionsRequired > 1) ...[
               const SizedBox(height: 10),
@@ -572,7 +603,7 @@ class _RequirementSheetState extends State<_RequirementSheet> {
                 icon: Icons.lock_outline_rounded,
                 text: 'Complete the prerequisite${requirement.prerequisiteTitles.length == 1 ? '' : 's'} first: ${requirement.prerequisiteTitles.join(', ')}.',
               ),
-            ] else ...[
+            ] else if (requirement.canSubmit) ...[
               if (requirement.completionStatus == 'RETURNED') ...[
                 Container(
                   width: double.infinity,
@@ -619,21 +650,9 @@ class _RequirementSheetState extends State<_RequirementSheet> {
                 ),
                 const SizedBox(height: 14),
               ],
-              if (requirement.memberNotesAllowed) ...[
-                TextField(
-                  controller: _notes,
-                  minLines: 2,
-                  maxLines: 5,
-                  decoration: const InputDecoration(
-                    labelText: 'Member notes',
-                    hintText: 'What did you complete or demonstrate?',
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
               if (requirement.evaluationSteps.isNotEmpty) ...[
                 Text(
-                  'Confirm completed steps',
+                  'Confirm completed steps (${_checkedStepIds.length}/${requirement.evaluationSteps.length})',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 6),
@@ -656,17 +675,20 @@ class _RequirementSheetState extends State<_RequirementSheet> {
                 ),
                 const SizedBox(height: 12),
               ],
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                value: _memberAttested,
-                title: const Text('I completed this requirement'),
-                subtitle: const Text('Confirm the work is ready for an evaluator to review.'),
-                onChanged: _submitting
-                    ? null
-                    : (checked) => setState(() => _memberAttested = checked == true),
-              ),
+              Text('Add supporting evidence', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
               const SizedBox(height: 8),
+              if (requirement.memberNotesAllowed) ...[
+                TextField(
+                  controller: _notes,
+                  minLines: 2,
+                  maxLines: 5,
+                  decoration: const InputDecoration(
+                    labelText: 'Member notes',
+                    hintText: 'What did you complete or demonstrate?',
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               TextField(
                 controller: _evidence,
                 minLines: 2,
@@ -705,6 +727,8 @@ class _RequirementSheetState extends State<_RequirementSheet> {
               if (requirement.evaluatorSignOffRequired) ...[
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
+                  key: ValueKey(_evaluators.map((e) => e.id).join(',')),
+                  isExpanded: true,
                   initialValue: _evaluatorId,
                   decoration: InputDecoration(
                     labelText: 'Choose approved evaluator',
@@ -722,8 +746,22 @@ class _RequirementSheetState extends State<_RequirementSheet> {
                       : (value) => setState(() => _evaluatorId = value),
                 ),
                 if (_loadingEvaluators) const LinearProgressIndicator(),
+                if (_evaluatorError != null && !_loadingEvaluators)
+                  TextButton.icon(onPressed: _submitting ? null : _loadEvaluators,
+                    icon: const Icon(Icons.refresh), label: const Text('Retry evaluator list')),
               ],
               const SizedBox(height: 14),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _memberAttested,
+                title: const Text('I completed this requirement'),
+                subtitle: const Text('Confirm the work is ready for an evaluator to review.'),
+                onChanged: _submitting
+                    ? null
+                    : (checked) => setState(() => _memberAttested = checked == true),
+              ),
+              const SizedBox(height: 8),
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(12),
@@ -741,29 +779,40 @@ class _RequirementSheetState extends State<_RequirementSheet> {
                       ),
                 ),
               ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                height: 54,
-                child: FilledButton.icon(
-                  onPressed: _submitting || !_readyToSubmit ? null : _submit,
-                  icon: _submitting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.send_rounded),
-                  label: Text(
-                    _submitting
-                        ? 'Submitting…'
-                        : requirement.completionStatus == 'RETURNED'
-                            ? 'Resubmit Corrections'
-                            : 'Submit for Department Review',
+            ],
+                  ],
+                ),
+              ),
+            ),
+            if (requirement.canSubmit)
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(_nextAction,
+                        style: Theme.of(context).textTheme.bodySmall,
+                        textAlign: TextAlign.center),
+                      const SizedBox(height: 6),
+                      FilledButton.icon(
+                        key: const Key('department-submit-requirement'),
+                        onPressed: _submitting || !_readyToSubmit ? null : _submit,
+                        icon: _submitting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.send_rounded),
+                        label: Text(_submitting ? 'Submitting…' : actionLabel),
+                        style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+                      ),
+                    ],
                   ),
                 ),
               ),
-            ],
           ],
         ),
       ),
@@ -798,7 +847,7 @@ class _Meta extends StatelessWidget {
       children: [
         Icon(icon, size: 16, color: cs.onSurfaceVariant),
         const SizedBox(width: 5),
-        Text(text, style: Theme.of(context).textTheme.bodySmall),
+        Flexible(child: Text(text, style: Theme.of(context).textTheme.bodySmall)),
       ],
     );
   }

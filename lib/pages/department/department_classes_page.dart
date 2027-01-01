@@ -19,6 +19,7 @@ import 'package:firepath/state/department_inbox_controller.dart';
 import 'package:firepath/services/responder_roadmap_api.dart';
 import 'package:firepath/services/training_sheet_result.dart';
 import 'package:firepath/services/training_sheet_resume_store.dart';
+import 'package:firepath/services/training_sheet_skill_draft_store.dart';
 import 'package:firepath/services/pdf_text_sanitizer.dart';
 import 'package:firepath/services/theme.dart';
 import 'package:firepath/services/training_time_calculator.dart';
@@ -620,14 +621,16 @@ class _CreateTrainingSheetState extends State<_CreateTrainingSheet> {
 
 class DepartmentClassDetailPage extends StatefulWidget {
   final String classId;
-  const DepartmentClassDetailPage({super.key, required this.classId, this.showQrOnOpen = false});
+  const DepartmentClassDetailPage({super.key, required this.classId, this.showQrOnOpen = false, this.showRosterOnOpen = false, this.api});
+  final bool showRosterOnOpen;
+  final ResponderRoadmapApi? api;
   final bool showQrOnOpen;
   @override
   State<DepartmentClassDetailPage> createState() => _DepartmentClassDetailPageState();
 }
 
 class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
-  final _api = ResponderRoadmapApi();
+  late final _api = widget.api ?? ResponderRoadmapApi();
   DepartmentClassDetail? _detail;
   String? _studentId;
   String? _error;
@@ -645,6 +648,81 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
   // unsent evaluations. Only explicit Submit sends results to the server.
   final Map<String, Map<String, String>> _draftSkillResults = {};
   final Map<String, Map<String, String>> _draftSkillNotes = {};
+  final Map<String, Map<String, String?>> _draftSkillRevisions = {};
+  final _draftStore = const TrainingSheetSkillDraftStore();
+  String? _draftKey;
+  bool _draftSaveFailed = false;
+  bool _draftsLoaded = false;
+  bool _draftLoading = false;
+
+  List<TrainingSheetSkillDraft> get _skillDrafts => [
+    for (final member in _draftSkillResults.entries)
+      for (final entry in member.value.entries)
+        TrainingSheetSkillDraft(
+          enrollmentId: member.key,
+          requirementId: entry.key,
+          result: entry.value,
+          notes: _draftSkillNotes[member.key]?[entry.key] ?? '',
+          expectedUpdatedAt: _draftSkillRevisions[member.key]?[entry.key],
+        ),
+  ];
+
+  Future<void> _saveSkillDrafts() async {
+    final key = _draftKey;
+    try {
+      final link = context.read<AppModeController?>()?.departmentLink;
+      if (key == null || link == null || key != TrainingSheetSkillDraftStore.key(link.departmentId, link.userId, widget.classId)) {
+        throw StateError('No verified draft session');
+      }
+      await _draftStore.save(key, _skillDrafts);
+      if (mounted) setState(() => _draftSaveFailed = false);
+    } catch (_) {
+      if (mounted) setState(() => _draftSaveFailed = true);
+    }
+  }
+
+  Future<void> _loadSkillDrafts(DepartmentClassDetail detail, AppModeController? mode, String? scope) async {
+    if (_draftsLoaded || _draftLoading || detail.status == 'COMPLETE' || scope == null) return;
+    _draftLoading = true;
+    try {
+      final session = await _api.currentSession();
+      final link = mode?.departmentLink;
+      if (!mounted || link == null || session.departmentId != link.departmentId ||
+          session.userId != link.userId || scope != TrainingSheetResumeStore.scopeFor(link) ||
+          !const {'INSTRUCTOR', 'TRAINING_OFFICER', 'DEPARTMENT_ADMINISTRATOR'}.contains(session.role)) return;
+      final key = TrainingSheetSkillDraftStore.key(link.departmentId, link.userId, detail.id);
+      final drafts = await _draftStore.load(key);
+      if (!mounted || mode?.departmentLink == null ||
+          scope != TrainingSheetResumeStore.scopeFor(mode!.departmentLink!)) return;
+      setState(() {
+        _draftKey = key;
+        _draftsLoaded = true;
+        for (final draft in drafts) {
+          _draftSkillResults.putIfAbsent(draft.enrollmentId, () => {})[draft.requirementId] = draft.result;
+          _draftSkillNotes.putIfAbsent(draft.enrollmentId, () => {})[draft.requirementId] = draft.notes;
+          _draftSkillRevisions.putIfAbsent(draft.enrollmentId, () => {})[draft.requirementId] = draft.expectedUpdatedAt;
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _draftSaveFailed = true);
+    } finally {
+      _draftLoading = false;
+    }
+  }
+
+  Future<void> _discardSkillDrafts() async {
+    final ok = await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
+      title: const Text('Discard unfinished skill selections?'),
+      content: const Text('Only unsubmitted selections on this device will be removed. Official results and queued submissions are unchanged.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Discard selections'))],
+    ));
+    if (ok != true || !mounted) return;
+    setState(() { _busy = true; _draftSkillResults.clear(); _draftSkillNotes.clear(); _draftSkillRevisions.clear(); });
+    await _saveSkillDrafts();
+    if (mounted) setState(() => _busy = false);
+  }
+
 
   @override
   void initState() { super.initState(); _load(); }
@@ -656,12 +734,15 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
   }
 
   bool _initialQrShown = false;
+  bool _initialRosterShown = false;
   Future<void> _load() async {
     final mode = context.read<AppModeController?>();
     final link = mode?.departmentLink;
     final scope = link == null ? null : TrainingSheetResumeStore.scopeFor(link);
     try {
       final detail = await _api.getClass(widget.classId);
+      if (!mounted) return;
+      await _loadSkillDrafts(detail, mode, scope);
       if (!mounted) return;
       _setDetail(detail);
       final current = mode?.departmentLink;
@@ -671,7 +752,13 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
           !(detail.status == 'COMPLETE' && detail.rmsStatus == 'RMS_ENTERED')) {
         unawaited(TrainingSheetResumeStore.remember(scope, detail.id));
       }
-      if (widget.showQrOnOpen && !_initialQrShown) {
+      if (widget.showRosterOnOpen && !_initialRosterShown &&
+          (mode?.isInstructor == true || mode?.isAdmin == true)) {
+        _initialRosterShown = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openAttendanceStep();
+        });
+      } else if (widget.showQrOnOpen && !_initialQrShown) {
         _initialQrShown = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _showQr();
@@ -1162,6 +1249,10 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
 
   Future<void> _reviewAndFinish() async {
     if (_detail == null || _busy) return;
+    if (_skillDrafts.isNotEmpty) {
+      _showChecklistMessage('Submit or discard unfinished skill selections before reviewing the sheet.');
+      return;
+    }
     late final DepartmentClassDetail detail;
     late final DepartmentCloseValidation validation;
     try {
@@ -1968,7 +2059,11 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
 
   Future<void> _closeAndApproveTraining() async {
     final detail = _detail;
-    if (detail == null || _busy || detail.status == 'COMPLETE') return;
+    if (detail == null || _busy || detail.instructorApprovedAt != null) return;
+    if (_skillDrafts.isNotEmpty) {
+      _showChecklistMessage('Submit or discard unfinished skill selections before approval.');
+      return;
+    }
     setState(() { _busy = true; _error = null; });
     try {
       _setDetail(await _api.approveTrainingSheet(detail.id));
@@ -2633,13 +2728,17 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
     setState(() {
       _draftSkillResults.putIfAbsent(member.id, () => {})[skill.id] = result;
       _draftSkillNotes.putIfAbsent(member.id, () => {})[skill.id] = notes;
+      _draftSkillRevisions.putIfAbsent(member.id, () => {})[skill.id] = member.results
+          .where((row) => row.requirementId == skill.id).firstOrNull?.updatedAt;
+      _busy = true;
     });
+    await _saveSkillDrafts();
+    if (mounted) setState(() => _busy = false);
   }
 
   Future<void> _submitSkillDrafts(DepartmentClassStudent member) async {
     final detail = _detail;
     final pending = Map<String, String>.from(_draftSkillResults[member.id] ?? {});
-    final notes = Map<String, String>.from(_draftSkillNotes[member.id] ?? {});
     if (detail == null || _busy || pending.isEmpty || detail.status == 'COMPLETE') return;
     if (member.attendance != 'PRESENT') {
       setState(() => _error = 'Confirm this member as present before submitting skill results.');
@@ -2647,18 +2746,12 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
     }
     setState(() { _busy = true; _error = null; });
     try {
-      final batch = pending.entries.map((entry) {
-        final previous = member.results
-            .where((item) => item.requirementId == entry.key)
-            .firstOrNull;
-        return <String, dynamic>{
-          'enrollmentId': member.id,
-          'requirementId': entry.key,
-          'result': entry.value,
-          'notes': notes[entry.key] ?? '',
-          'expectedUpdatedAt': previous?.updatedAt,
-        };
-      }).toList(growable: false);
+      final drafts = _skillDrafts.where((draft) => draft.enrollmentId == member.id);
+      if (drafts.any((draft) => !draft.appliesTo(detail) || !draft.matchesRevision(detail))) {
+        setState(() => _error = 'An official result or roster changed. Review the current record, then select the results again or discard unfinished selections. Nothing was submitted.');
+        return;
+      }
+      final batch = drafts.map((draft) => draft.toJson()).toList(growable: false);
       final saved = await _api.recordClassSkillBatchDurable(
         classId: detail.id,
         results: batch,
@@ -2672,10 +2765,12 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
           for (final key in pending.keys) {
             _draftSkillResults[member.id]?.remove(key);
             _draftSkillNotes[member.id]?.remove(key);
+            _draftSkillRevisions[member.id]?.remove(key);
           }
           if (saved.queued) _error = 'Skill results are saved on this device and waiting to sync. Review sync before closing.';
         });
       }
+      await _saveSkillDrafts();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(saved.queued ? '${pending.length} skill result(s) saved and waiting to sync.' : '${pending.length} individual skill result(s) submitted together.'),
@@ -2727,7 +2822,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
     final selectedIds = <String>{};
     var saving = false;
 
-    await showModalBottomSheet<void>(
+    final finished = await showModalBottomSheet<bool>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
@@ -3062,7 +3157,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
                   FilledButton.icon(
                     onPressed: saving || !attendanceComplete
                         ? null
-                        : () => Navigator.pop(sheetContext),
+                        : () => Navigator.pop(sheetContext, true),
                     icon: saving
                         ? const SizedBox(
                             height: 18,
@@ -3070,7 +3165,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.done_rounded),
-                    label: const Text('Finish roster & attendance'),
+                    label: const Text('Continue to skills & evaluations'),
                   ),
                 ],
               ),
@@ -3079,6 +3174,13 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
         },
       ),
     );
+    if (finished == true && mounted && _detail?.status != 'COMPLETE') {
+      if (_detail!.roster.any((member) => member.attendance == 'PRESENT')) {
+        await _openSkillsStep();
+      } else {
+        await _openReviewApprovalStep();
+      }
+    }
   }
 
   Future<void> _openSkillsStep() async {
@@ -3247,7 +3349,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
 
   Future<void> _showSkillsEvaluationWorkspace() async {
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    final finished = await showModalBottomSheet<bool>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
@@ -3386,8 +3488,8 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
                 ],
                 const SizedBox(height: 24),
                 FilledButton(
-                  onPressed: () => Navigator.pop(sheetContext),
-                  child: const Text('Finish skills & evaluations'),
+                  onPressed: () => Navigator.pop(sheetContext, true),
+                  child: const Text('Continue to review'),
                 ),
               ],
             ),
@@ -3395,6 +3497,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
         },
       ),
     );
+    if (finished == true && mounted) await _openReviewApprovalStep();
   }
 
   Future<void> _openReviewApprovalStep() async {
@@ -3464,7 +3567,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
   }) {
     final rosterAttendanceDone = detail.roster.isNotEmpty &&
         detail.roster.every((member) => member.attendance != 'REGISTERED');
-    final skillsDone = rosterAttendanceDone &&
+    final skillsDone = rosterAttendanceDone && _skillDrafts.isEmpty &&
         detail.roster.where((member) => member.attendance == 'PRESENT')
             .every((member) => _studentComplete(detail, member));
     final reviewApprovalDone = detail.status == 'COMPLETE' &&
@@ -3520,7 +3623,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
     return Card(child: Padding(
       padding: const EdgeInsets.all(12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Closeout checklist', style: Theme.of(context).textTheme.titleLarge),
+        Text('Training sheet steps', style: Theme.of(context).textTheme.titleLarge),
         Text('$count of 4 complete'),
         const SizedBox(height: 8),
         LinearProgressIndicator(value: count / 4),
@@ -3598,6 +3701,20 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
       children: [
       _closeoutChecklist(detail, canRecordRmsEntry: canRecordRmsEntry),
+      if (_skillDrafts.isNotEmpty || _draftSaveFailed)
+        Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_draftSaveFailed
+                ? 'Unfinished selections could not be saved on this device. Do not leave until submitted or rechecked.'
+                : '${_skillDrafts.length} unfinished skill selection(s) saved on this device. Submit to make them official.',
+              style: TextStyle(color: _draftSaveFailed ? Theme.of(context).colorScheme.error : null)),
+            if (_skillDrafts.any((draft) => !draft.appliesTo(detail) || !draft.matchesRevision(detail)))
+              const Text('The roster or official results have changed. Review and re-select the affected results before submitting.'),
+            if (_skillDrafts.isNotEmpty)
+              TextButton(onPressed: _busy ? null : _discardSkillDrafts, child: const Text('Discard unfinished selections')),
+          ],
+        ))),
       TextButton.icon(
         onPressed: () => setState(() => _showAdditionalDetails = !_showAdditionalDetails),
         icon: Icon(_showAdditionalDetails ? Icons.expand_less_rounded : Icons.more_horiz_rounded),
@@ -3621,7 +3738,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
         ])));
       }),
 
-      Builder(builder: (context) {
+      if (_showAdditionalDetails) Builder(builder: (context) {
         final statusTone = detail.status == 'COMPLETE'
             ? (detail.instructorApprovedAt != null ? FireOpsSemanticColors.green : FireOpsSemanticColors.amber)
             : (detail.roster.isEmpty ? FireOpsSemanticColors.amber : FireOpsSemanticColors.blue);
@@ -3636,29 +3753,27 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
         if (detail.status != 'COMPLETE' && detail.roster.isEmpty) {
           title = 'Next action: Start roster';
           subtitle = 'Show QR for self-registration or add students manually.';
-          primary = _busy ? null : _showQr;
-          primaryLabel = 'Show QR';
-          primaryIcon = Icons.qr_code_2_rounded;
-          secondary.add(OutlinedButton.icon(onPressed: _busy ? null : _addStudents, icon: const Icon(Icons.person_add_alt_1_outlined), label: const Text('Add students')));
+          primary = _busy ? null : _openAttendanceStep;
+          primaryLabel = 'Open roster & attendance';
+          primaryIcon = Icons.people_alt_outlined;
         } else if (detail.status != 'COMPLETE' && detail.roster.any((m) => m.attendance == 'REGISTERED')) {
           title = 'Next action: Attendance';
           subtitle = 'Confirm attendance for every student (present/absent).';
           primary = _busy ? null : _openAttendanceStep;
-          primaryLabel = 'Open attendance recorder';
+          primaryLabel = 'Open roster & attendance';
           primaryIcon = Icons.people_alt_outlined;
-        } else if (detail.status != 'COMPLETE' && detail.roster.any((m) => m.attendance == 'PRESENT' && !_studentComplete(detail, m))) {
+        } else if (detail.status != 'COMPLETE' && (_skillDrafts.isNotEmpty || detail.roster.any((m) => m.attendance == 'PRESENT' && !_studentComplete(detail, m)))) {
           title = 'Next action: Skill evaluations';
           subtitle = 'Grade required skills for present students.';
-          primary = _busy ? null : _groupGrade;
-          primaryLabel = 'Grade skills';
+          primary = _busy ? null : _openSkillsStep;
+          primaryLabel = 'Open skills & evaluations';
           primaryIcon = Icons.fact_check_outlined;
         } else if (detail.status != 'COMPLETE') {
-          title = 'Next action: Closeout';
-          subtitle = 'Set end time, narrative, then review and close the Training Sheet.';
-          primary = _busy ? null : () async { await _editTrainingDocumentation(); };
-          primaryLabel = 'Edit documentation';
-          primaryIcon = Icons.edit_note_rounded;
-          secondary.add(OutlinedButton.icon(onPressed: _busy ? null : _reviewAndFinish, icon: const Icon(Icons.rate_review_outlined), label: const Text('Review & Close')));
+          title = 'Next action: Review & approve';
+          subtitle = 'Review the recorded training. Complete any missing documentation before approval.';
+          primary = _busy ? null : _openReviewApprovalStep;
+          primaryLabel = 'Review & instructor approval';
+          primaryIcon = Icons.rate_review_outlined;
         } else if (detail.rmsStatus == 'NOT_READY') {
           title = 'Next action: Instructor approval';
           subtitle = 'Review the completed sheet and approve as the instructor.';
@@ -3712,7 +3827,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
             if (detail.gradingConfig['ccfEnabled'] == true) 'CCF${detail.gradingConfig['ccfPassPercent'] != null ? ' ≥${detail.gradingConfig['ccfPassPercent']}%' : ''}',
           ].join(' · ')}')),
         ]))),
-      Card(
+      if (_showAdditionalDetails) Card(
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -4041,7 +4156,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
         const SizedBox(height: 10), DropdownButtonFormField<String>(key: ValueKey(student.id), initialValue: student.attendance, decoration: const InputDecoration(labelText: 'Attendance'), items: const ['REGISTERED', 'PRESENT', 'ABSENT', 'EXCUSED'].map((value) => DropdownMenuItem(value: value, child: Text(value))).toList(), onChanged: _busy || detail.status == 'COMPLETE' ? null : (value) async { if (value == null) return; setState(() => _busy = true); try { final saved=await _api.updateClassStudentDurable(classId:detail.id,enrollmentId:student.id,attendance:value); if(saved.detail!=null){_setDetail(saved.detail!); _nextStudent();} if(saved.queued&&context.mounted){context.read<DepartmentInboxController>().submissionQueued();ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Waiting to Sync — attendance saved safely on this device.')));} } catch(e) { if (mounted) setState(() => _error = e.toString()); } finally { if (mounted) setState(() => _busy = false); } }),
         ] else ...[
         const SizedBox(height: 10),
-        Text('Select each observed result, including failures or remediation, then submit once. Results remain individual records.', style: Theme.of(context).textTheme.bodySmall),
+        Text('Select each observed result, including failures or remediation, then submit once. Unfinished selections save on this device; they are not official results.', style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: 8),
         FilledButton.icon(
           onPressed: _busy || detail.status == 'COMPLETE' || (_draftSkillResults[student.id]?.isEmpty ?? true)
@@ -4066,7 +4181,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
                 ),
             ]),
             if (_draftSkillResults[student.id]?.containsKey(skill.id) == true)
-              const Text('Selected — not submitted', style: TextStyle(fontWeight: FontWeight.w700)),
+              Text(_draftSaveFailed ? 'Selected — not saved or submitted' : 'Saved on device — not submitted', style: const TextStyle(fontWeight: FontWeight.w700)),
 
           ])); }),
         ]))),

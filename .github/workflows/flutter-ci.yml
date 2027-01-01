@@ -54,7 +54,10 @@ jobs:
         run: flutter test test/push_notification_service_test.dart test/settings_notification_access_test.dart
 
       - name: Department dashboard loading and Needs Attention routing tests
-        run: flutter test test/department_work_queue_navigation_test.dart
+        run: flutter test test/department_work_queue_navigation_test.dart test/department_home_role_test.dart
+
+      - name: Department member evaluation workflow tests
+        run: flutter test test/department_member_evaluation_flow_test.dart
 
       - name: Ten-member offline Training Sheet synchronization tests
         run: flutter test test/training_sheet_offline_sync_test.dart
