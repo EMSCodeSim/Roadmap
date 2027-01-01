@@ -436,6 +436,9 @@ class _RequirementSheetState extends State<_RequirementSheet> {
       await context.read<DepartmentInboxController>().refresh(silent: true);
       if (!mounted) return;
       final recordedAt = result.receipt.recordedAt?.toLocal();
+      // The server has replied. Stop the loading animation while showing
+      // the receipt; the modal prevents further submission until dismissed.
+      setState(() => _submitting = false);
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(

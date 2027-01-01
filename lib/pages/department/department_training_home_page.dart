@@ -6,7 +6,6 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import 'package:firepath/nav.dart';
-import 'package:firepath/pages/department/department_task_book_page.dart';
 import 'package:firepath/pages/department/department_inbox_page.dart';
 import 'package:firepath/pages/department/department_action_navigation.dart';
 import 'package:firepath/pages/department/department_qualifications_page.dart';
@@ -90,6 +89,7 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
   List<DepartmentWorkQueueItem> _workQueue = const [];
   bool _loading = true;
   bool _assignmentsAvailable = false;
+  bool _verifiedAccount = false;
   bool _queueAvailable = false;
   bool _instructorAvailable = false;
   bool _refreshing = false;
@@ -151,13 +151,16 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
       });
       final session = await sessionFuture;
       if (!mounted) return;
+      bool sessionApplied = false;
       bool currentScope() => requestedLink != null && session != null &&
           session.hasDepartment && session.departmentId == requestedLink.departmentId &&
           session.userId == requestedLink.userId &&
           mode.departmentLink?.departmentId == requestedLink.departmentId &&
-          mode.departmentLink?.userId == requestedLink.userId;
+          mode.departmentLink?.userId == requestedLink.userId &&
+          (!sessionApplied || mode.role == (session.role ?? 'MEMBER'));
       if (session == null || !currentScope()) {
         setState(() {
+          _verifiedAccount = false;
           _assignments = const [];
           _workQueue = const [];
           _rmsActions = const [];
@@ -178,7 +181,9 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
         });
       }
       await mode.refreshFromSession(session);
+      sessionApplied = true;
       if (!mounted || !currentScope()) return;
+      setState(() => _verifiedAccount = true);
       final items = await assignmentsFuture;
       if (!mounted || !currentScope()) return;
       if (items != null) {
@@ -207,7 +212,7 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
       );
     } catch (e) {
       if (!mounted) return;
-      setState(() { _error = e is ResponderRoadmapApiException ? e.message : 'Could not refresh department data.'; _loading = false; });
+      setState(() { _error = e is ResponderRoadmapApiException ? e.message : 'Could not refresh department data.'; _loading = false; _verifiedAccount = false; });
     } finally {
       if (mounted) setState(() => _refreshing = false);
       debugPrint('Department: primary refresh completed after ${timer.elapsedMilliseconds}ms');
@@ -321,35 +326,43 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
   String _status(DepartmentTaskBookAssignment item) => departmentAssignmentStatus(item);
 
   Future<void> _open(DepartmentTaskBookAssignment item) async {
-    // NOTE: Department pages still use imperative navigation in places because
-    // they embed stateful flows that predate go_router. Keep behavior stable.
+    await openDepartmentInboxTarget(
+      context,
+      DepartmentInboxTarget.fromPath('/assignments/${Uri.encodeComponent(item.id)}', expectedId: item.id),
+      api: _api,
+    );
+    if (mounted) await _refresh(silent: true);
+  }
+
+  Future<bool> _verifyTrainingAccess() async {
+    final mode = context.read<AppModeController>();
+    final scope = DepartmentInboxScope.fromLink(mode.departmentLink);
+    if (scope == null || !scope.canManageTraining) return false;
     try {
-      final mode = context.read<AppModeController>();
-      final link = mode.departmentLink;
       final session = await _api.currentSession();
-      if (!mounted) return;
-      if (link == null || session.departmentId != link.departmentId ||
-          session.userId != link.userId || !(mode.departmentLink?.departmentId == link.departmentId && mode.departmentLink?.userId == link.userId)) {
-        throw StateError('Department session changed.');
-      }
-      final latest = await _api.getAssignment(item.id);
-      if (!mounted || !(mode.departmentLink?.departmentId == link.departmentId && mode.departmentLink?.userId == link.userId)) return;
-      if (latest.id != item.id) throw StateError('Assignment no longer available.');
-      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DepartmentTaskBookPage(assignment: latest)));
-      if (mounted) await _refresh(silent: true);
+      if (mounted && scope.matchesLink(mode.departmentLink) && scope.matchesSession(session)) return true;
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('This assignment could not be verified. Refresh and try again.'),
-      ));
+      // Fail closed when the session or role cannot be verified.
     }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Training Sheet access could not be verified. Refresh and try again.')));
+    return false;
   }
 
   Future<void> _openClasses() async {
+    if (!await _verifyTrainingAccess() || !mounted) return;
     await context.push('${AppRoutes.departmentTrainingSheets}?create=1');
     if (mounted) await _refresh(silent: true);
   }
 
   Future<void> _openClass(String id, {bool roster = false}) async {
+    if (!await _verifyTrainingAccess() || !mounted) return;
+    try {
+      final detail = await _api.getClass(id);
+      if (!mounted || detail.id != id || !await _verifyTrainingAccess() || !mounted) return;
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('This Training Sheet is no longer available. Refresh and try again.')));
+      return;
+    }
     await context.push('${AppRoutes.departmentTrainingSheets}/${Uri.encodeComponent(id)}${roster ? '?roster=1' : ''}');
     if (mounted) await _refresh(silent: true);
   }
@@ -711,7 +724,7 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
           IconButton(
             tooltip: 'Department action inbox',
             icon: Badge(isLabelVisible: inbox.unreadCount > 0, label: Text('${inbox.unreadCount}'), child: const Icon(Icons.inbox_outlined)),
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DepartmentInboxPage())),
+            onPressed: _verifiedAccount ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DepartmentInboxPage())) : null,
           ),
           IconButton(
             tooltip: 'Department settings',
@@ -780,7 +793,10 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
                       ),
                     ),
                   const SizedBox(height: 10),
-                  for (final section in departmentHomeSections(mode.role))
+                  if (!_verifiedAccount && _loading)
+                    const Padding(padding: EdgeInsets.all(16), child: Text('Verifying department access…')),
+                  if (_verifiedAccount)
+                    for (final section in departmentHomeSections(mode.role))
                     // The existing server APIs still authorize every destination.
                     switch (section) {
                       DepartmentHomeSection.personal => personalSection,

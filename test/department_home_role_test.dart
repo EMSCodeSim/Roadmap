@@ -136,6 +136,7 @@ void main() {
     await mount(tester, api);
     expect(find.textContaining('Department session could not be verified'), findsOneWidget);
     expect(find.textContaining('Fictional assignment'), findsNothing);
+    expect(find.text('Start Training Sheet'), findsNothing);
     expect(api.instructorReads, 0);
   });
 }

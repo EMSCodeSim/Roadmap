@@ -237,6 +237,25 @@ void main() {
       ), throwsA(isA<DepartmentActionUnavailable>()));
     });
 
+    test('web-only work must still exist in the authorized scoped queue', () async {
+      final api = _InboxApi()..activeSession = session('TRAINING_OFFICER');
+      const scope = DepartmentInboxScope('dept-1', 'user-1', 'TRAINING_OFFICER');
+      final role = work('ROLE_APPROVAL', '/qualifications?member=member-1&role=role-1', 'member-1:role-1');
+      final target = DepartmentInboxTarget.fromWorkItem(role)!;
+      api.actions = [role];
+      expect((await resolveDepartmentInboxTarget(target, scope, api)).webUri.toString(),
+          'https://responderroadmap.com/qualifications?member=member-1&role=role-1');
+      expect(DepartmentInboxTarget.fromWorkItem(
+        work('ROLE_APPROVAL', '/qualifications?member=member-2&role=role-1', 'member-1:role-1'),
+      ), isNull);
+      expect(DepartmentInboxTarget.fromWorkItem(
+        work('MEMBER_APPROVAL', '//example.invalid/enrollment', 'member-1'),
+      ), isNull);
+      api.actions = [];
+      await expectLater(resolveDepartmentInboxTarget(target, scope, api),
+          throwsA(isA<DepartmentActionUnavailable>()));
+    });
+
     test('account switch during exact record retrieval invalidates result', () async {
       final api = _InboxApi()..sessionAfterRecord = session('MEMBER', user: 'other-user');
       await expectLater(resolveDepartmentInboxTarget(
