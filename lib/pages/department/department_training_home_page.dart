@@ -6,8 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import 'package:firepath/nav.dart';
-import 'package:firepath/pages/department/department_task_book_page.dart';
-import 'package:firepath/pages/department/department_review_page.dart';
+import 'package:firepath/pages/department/department_inbox_page.dart';
+import 'package:firepath/pages/department/department_action_navigation.dart';
 import 'package:firepath/pages/department/department_qualifications_page.dart';
 import 'package:firepath/services/responder_roadmap_api.dart';
 import 'package:firepath/services/career_record_store.dart';
@@ -33,8 +33,45 @@ DepartmentReviewItem? resolveDepartmentReviewTarget(
 
 /// Canonical department home for members. Official department records are read
 /// from responderroadmap.com; no local department database is used here.
+enum DepartmentHomeSection { attention, training, readiness, personal, complete }
+
+/// The role controls placement, never server authorization. Unknown roles have
+/// the member/read-only layout and never see instructor controls by inference.
+List<DepartmentHomeSection> departmentHomeSections(String role) {
+  switch (role) {
+    case 'TRAINING_OFFICER':
+    case 'DEPARTMENT_ADMINISTRATOR':
+      return const [DepartmentHomeSection.attention, DepartmentHomeSection.readiness, DepartmentHomeSection.training, DepartmentHomeSection.personal, DepartmentHomeSection.complete];
+    case 'INSTRUCTOR':
+      return const [DepartmentHomeSection.training, DepartmentHomeSection.attention, DepartmentHomeSection.personal, DepartmentHomeSection.readiness, DepartmentHomeSection.complete];
+    case 'EVALUATOR':
+      return const [DepartmentHomeSection.attention, DepartmentHomeSection.personal, DepartmentHomeSection.readiness, DepartmentHomeSection.complete];
+    case 'COMPANY_OFFICER':
+    case 'ACTING_OFFICER':
+      return const [DepartmentHomeSection.readiness, DepartmentHomeSection.personal, DepartmentHomeSection.attention, DepartmentHomeSection.complete];
+    default:
+      return const [DepartmentHomeSection.personal, DepartmentHomeSection.attention, DepartmentHomeSection.readiness, DepartmentHomeSection.complete];
+  }
+}
+
+/// Use the server's completion and review stage, not old correction notes,
+/// to describe the current assignment status.
+String departmentAssignmentStatus(DepartmentTaskBookAssignment item, {DateTime? now}) {
+  if (item.progress >= 100 || const {'COMPLETE', 'COMPLETED'}.contains(item.status)) return 'Complete';
+  final requirements = item.sections.expand((section) => section.requirements);
+  if (requirements.any((r) => r.completionStatus == 'RETURNED')) return 'Returned — correction needed';
+  if (item.overdue > 0 || (item.dueDate?.isBefore(now ?? DateTime.now()) ?? false)) return 'Overdue';
+  final stages = requirements.where((r) => r.isAwaitingReview).map((r) => r.reviewStage).toSet();
+  if (stages.length == 1 && stages.contains('SUPERVISOR')) return 'Waiting for supervisor approval';
+  if (stages.length == 1 && stages.contains('EVALUATOR')) return 'Waiting for evaluator review';
+  if (item.pendingApproval > 0 || stages.isNotEmpty) return 'Waiting for department review';
+  if (item.progress > 0 || item.status == 'IN_PROGRESS') return 'In progress';
+  return 'Ready to do';
+}
+
 class DepartmentTrainingHomePage extends StatefulWidget {
-  const DepartmentTrainingHomePage({super.key});
+  const DepartmentTrainingHomePage({super.key, this.api});
+  final ResponderRoadmapApi? api;
 
   @override
   State<DepartmentTrainingHomePage> createState() => _DepartmentTrainingHomePageState();
@@ -42,7 +79,7 @@ class DepartmentTrainingHomePage extends StatefulWidget {
 
 class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
     with WidgetsBindingObserver, AutomaticKeepAliveClientMixin {
-  final _api = ResponderRoadmapApi();
+  late final _api = widget.api ?? ResponderRoadmapApi();
   final _careerRecordStore = CareerRecordStore();
   List<DepartmentTaskBookAssignment> _assignments = const [];
   List<DepartmentClassDetail> _rmsActions = const [];
@@ -51,6 +88,10 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
   int _instructorLoadRevision = 0;
   List<DepartmentWorkQueueItem> _workQueue = const [];
   bool _loading = true;
+  bool _assignmentsAvailable = false;
+  bool _verifiedAccount = false;
+  bool _queueAvailable = false;
+  bool _instructorAvailable = false;
   bool _refreshing = false;
   String? _error;
 
@@ -85,7 +126,10 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
       if (!silent && _assignments.isEmpty && _workQueue.isEmpty) _loading = true;
     });
     try {
-      // Start both independent calls without waiting for session verification.
+      // Read the sources concurrently, but do not render department records
+      // until the active account and department match the verified session.
+      final mode = context.read<AppModeController>();
+      final requestedLink = mode.departmentLink;
       String? backgroundError;
       final assignmentsFuture = _api.listAssignments().then<List<DepartmentTaskBookAssignment>?>((items) => items, onError: (Object error) {
         backgroundError ??= error is ResponderRoadmapApiException
@@ -105,40 +149,70 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
             : 'Could not verify your department session.';
         return null;
       });
-      final items = await assignmentsFuture;
+      final session = await sessionFuture;
       if (!mounted) return;
+      bool sessionApplied = false;
+      bool currentScope() => requestedLink != null && session != null &&
+          session.hasDepartment && session.departmentId == requestedLink.departmentId &&
+          session.userId == requestedLink.userId &&
+          mode.departmentLink?.departmentId == requestedLink.departmentId &&
+          mode.departmentLink?.userId == requestedLink.userId &&
+          (!sessionApplied || mode.role == (session.role ?? 'MEMBER'));
+      if (session == null || !currentScope()) {
+        setState(() {
+          _verifiedAccount = false;
+          _assignments = const [];
+          _workQueue = const [];
+          _rmsActions = const [];
+          _instructorTraining = const [];
+          _assignmentsAvailable = _queueAvailable = _instructorAvailable = false;
+          _loading = false;
+          _error = backgroundError ?? 'Department session could not be verified. Refresh or reconnect.';
+        });
+        return;
+      }
+      if (mode.role != (session.role ?? 'MEMBER').toUpperCase()) {
+        setState(() {
+          _assignments = const [];
+          _workQueue = const [];
+          _instructorTraining = const [];
+          _rmsActions = const [];
+          _assignmentsAvailable = _queueAvailable = _instructorAvailable = false;
+        });
+      }
+      await mode.refreshFromSession(session);
+      sessionApplied = true;
+      if (!mounted || !currentScope()) return;
+      setState(() => _verifiedAccount = true);
+      final items = await assignmentsFuture;
+      if (!mounted || !currentScope()) return;
       if (items != null) {
         items.sort(_priorityCompare);
-        setState(() { _assignments = items; _error = backgroundError; _loading = false; });
+        setState(() { _assignments = items; _assignmentsAvailable = true; _error = backgroundError; _loading = false; });
         debugPrint('Department: assignments visible after ${timer.elapsedMilliseconds}ms');
       } else {
         setState(() { _error = backgroundError; _loading = false; });
       }
       final workQueue = await queueFuture;
-      if (!mounted) return;
+      if (!mounted || !currentScope()) return;
       if (workQueue != null) {
-        setState(() { _workQueue = workQueue.items; _error = backgroundError; });
+        setState(() { _workQueue = workQueue.items; _queueAvailable = true; _error = backgroundError; });
         debugPrint('Department: work queue visible after ${timer.elapsedMilliseconds}ms');
       }
-      final session = await sessionFuture;
-      if (!mounted) return;
       if (backgroundError != null) setState(() => _error = backgroundError);
-      if (session == null) return;
       final app = context.read<AppState>();
       final inbox = context.read<DepartmentInboxController>();
-      final mode = context.read<AppModeController>();
       _loadSecondaryData(
         role: (session.role ?? '').toUpperCase(),
         departmentName: session.departmentName ?? 'Department',
         items: items ?? _assignments,
         app: app,
         inbox: inbox,
-        mode: mode,
         session: session,
       );
-    } on ResponderRoadmapApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
-      setState(() { _error = e.message; _loading = false; });
+      setState(() { _error = e is ResponderRoadmapApiException ? e.message : 'Could not refresh department data.'; _loading = false; _verifiedAccount = false; });
     } finally {
       if (mounted) setState(() => _refreshing = false);
       debugPrint('Department: primary refresh completed after ${timer.elapsedMilliseconds}ms');
@@ -151,14 +225,12 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
     required List<DepartmentTaskBookAssignment> items,
     required AppState app,
     required DepartmentInboxController inbox,
-    required AppModeController mode,
     required ResponderRoadmapSession session,
   }) async {
     // Keep all secondary requests off the first-render path and run independent
     // work concurrently. The inbox-only refresh avoids repeating assignments
     // and queued offline writes that the app-level controller already handles.
     final tasks = <Future<void>>[
-      mode.refreshFromSession(session).then<void>((_) {}, onError: (_) {}),
       inbox.refreshInboxOnly(),
       _bridgePersonalEvidence(items: items, departmentName: departmentName, app: app),
     ];
@@ -189,7 +261,10 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
         !(mode.isInstructor || mode.isAdmin)) return;
     setState(() {
       if (results[0] != null) _rmsActions = results[0]! as List<DepartmentClassDetail>;
-      if (results[1] != null) _instructorTraining = results[1]! as List<InstructorTrainingAttention>;
+      if (results[1] != null) {
+        _instructorTraining = results[1]! as List<InstructorTrainingAttention>;
+        _instructorAvailable = results[0] != null;
+      }
       _rememberedTrainingSheet = results[2] as String?;
     });
   }
@@ -199,6 +274,7 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
     required String departmentName,
     required AppState app,
   }) async {
+    if (!items.any((a) => a.progress >= 100 || const {'COMPLETE', 'COMPLETED'}.contains(a.status))) return;
     final timer = Stopwatch()..start();
     try {
       final existing = await _careerRecordStore.load();
@@ -234,13 +310,12 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
   }
 
   static int _priorityCompare(DepartmentTaskBookAssignment a, DepartmentTaskBookAssignment b) {
-    int score(DepartmentTaskBookAssignment x) {
-      final returned = x.sections.expand((s) => s.requirements)
-          .any((r) => r.correctionNotes.trim().isNotEmpty && !r.isFullyApproved);
-      if (returned) return 0;
-      if (x.overdue > 0 || (x.dueDate != null && x.dueDate!.isBefore(DateTime.now()) && x.progress < 100)) return 1;
-      if (x.pendingApproval > 0) return 3;
-      if (x.progress >= 100 || x.status == 'COMPLETE' || x.status == 'COMPLETED') return 4;
+    int score(DepartmentTaskBookAssignment item) {
+      final status = departmentAssignmentStatus(item);
+      if (status.startsWith('Returned')) return 0;
+      if (status == 'Overdue') return 1;
+      if (status.startsWith('Waiting')) return 3;
+      if (status == 'Complete') return 4;
       return 2;
     }
     final byPriority = score(a).compareTo(score(b));
@@ -248,96 +323,60 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
     return (a.dueDate ?? DateTime(9999)).compareTo(b.dueDate ?? DateTime(9999));
   }
 
-  String _status(DepartmentTaskBookAssignment a) {
-    final returned = a.sections.expand((s) => s.requirements)
-        .any((r) => r.correctionNotes.trim().isNotEmpty && !r.isFullyApproved);
-    if (returned) return 'Returned — correction needed';
-    if (a.overdue > 0 || (a.dueDate != null && a.dueDate!.isBefore(DateTime.now()) && a.progress < 100)) return 'Overdue';
-    if (a.pendingApproval > 0) return 'Waiting for evaluator';
-    if (a.progress >= 100 || a.status == 'COMPLETE' || a.status == 'COMPLETED') return 'Complete';
-    return 'Ready to do';
-  }
+  String _status(DepartmentTaskBookAssignment item) => departmentAssignmentStatus(item);
 
   Future<void> _open(DepartmentTaskBookAssignment item) async {
-    // NOTE: Department pages still use imperative navigation in places because
-    // they embed stateful flows that predate go_router. Keep behavior stable.
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DepartmentTaskBookPage(assignment: item)));
+    await openDepartmentInboxTarget(
+      context,
+      DepartmentInboxTarget.fromPath('/assignments/${Uri.encodeComponent(item.id)}', expectedId: item.id),
+      api: _api,
+    );
     if (mounted) await _refresh(silent: true);
   }
 
+  Future<bool> _verifyTrainingAccess() async {
+    final mode = context.read<AppModeController>();
+    final scope = DepartmentInboxScope.fromLink(mode.departmentLink);
+    if (scope == null || !scope.canManageTraining) return false;
+    try {
+      final session = await _api.currentSession();
+      if (mounted && scope.matchesLink(mode.departmentLink) && scope.matchesSession(session)) return true;
+    } catch (_) {
+      // Fail closed when the session or role cannot be verified.
+    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Training Sheet access could not be verified. Refresh and try again.')));
+    return false;
+  }
+
   Future<void> _openClasses() async {
+    if (!await _verifyTrainingAccess() || !mounted) return;
     await context.push('${AppRoutes.departmentTrainingSheets}?create=1');
     if (mounted) await _refresh(silent: true);
   }
 
-  Future<void> _openClass(String id) async {
-    await context.push('${AppRoutes.departmentTrainingSheets}/$id');
+  Future<void> _openClass(String id, {bool roster = false}) async {
+    if (!await _verifyTrainingAccess() || !mounted) return;
+    try {
+      final detail = await _api.getClass(id);
+      if (!mounted || detail.id != id || !await _verifyTrainingAccess() || !mounted) return;
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('This Training Sheet is no longer available. Refresh and try again.')));
+      return;
+    }
+    await context.push('${AppRoutes.departmentTrainingSheets}/${Uri.encodeComponent(id)}${roster ? '?roster=1' : ''}');
     if (mounted) await _refresh(silent: true);
   }
 
   Future<void> _openWorkItem(DepartmentWorkQueueItem item) async {
-    if (item.kind == 'ASSIGNMENT' || item.kind == 'TASK_BOOK') {
-      var matches = _assignments.where((row) => row.id == item.targetId);
-      if (matches.isEmpty) {
-        // The work queue can refresh before the assignment list. Resolve the
-        // selected record again instead of navigating to an unrelated queue.
-        try {
-          final latest = await _api.listAssignments();
-          if (!mounted) return;
-          setState(() => _assignments = latest);
-          matches = latest.where((row) => row.id == item.targetId);
-        } catch (_) {
-          // Display a specific navigation error below.
-        }
-      }
-      if (matches.isNotEmpty) {
-        await _open(matches.first);
-      } else if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('This Task Book or Assignment is no longer available. Refresh and try again.'),
-        ));
-      }
-      return;
-    }
-    if (item.kind == 'EVALUATION') {
-      // Work-queue EVALUATION targetId is the review/completion ID (the same
-      // identity returned by listReviewQueue), never an assignment ID. Resolve
-      // it before navigating so a stale item cannot open an unrelated admin
-      // queue or fail on that screen after the user has left the dashboard.
-      try {
-        final reviews = await _api.listReviewQueue();
-        if (!mounted) return;
-        if (resolveDepartmentReviewTarget(item.targetId, reviews) == null) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('This evaluation is no longer assigned to you. Refresh the dashboard and try again.'),
-          ));
-          await _refresh(silent: true);
-          return;
-        }
-        await Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => DepartmentReviewPage(
-            initialReviewId: item.targetId,
-            initialReviews: reviews,
-          ),
-        ));
-        if (mounted) await _refresh(silent: true);
-      } on ResponderRoadmapApiException catch (error) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.message)),
-        );
-      }
-      return;
-    }
-    if (item.kind == 'TRAINING_SHEET' || item.kind == 'RMS_ENTRY') {
-      await _openClass(item.targetId);
-    }
+    await openDepartmentWorkItem(context, item, api: _api);
+    if (mounted) await _refresh(silent: true);
   }
 
   Widget _dashboardBox({
     required String id,
     required String title,
     required IconData icon,
-    required int count,
+    required int? count,
     required Widget child,
     String? subtitle,
   }) {
@@ -402,7 +441,7 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
                     ],
                   ),
                 ),
-                HeaderPill(icon: Icons.layers_outlined, label: '$count', color: accent),
+                if (count != null) HeaderPill(icon: Icons.layers_outlined, label: '$count', color: accent),
               ],
             ),
             const SizedBox(height: 12),
@@ -509,8 +548,12 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
     final deptName = (mode.departmentLink?.departmentName ?? '').trim().isNotEmpty
         ? mode.departmentLink!.departmentName
         : 'Department';
-    final roleLabel = mode.isAdmin
-        ? 'Admin'
+    final roleLabel = mode.role == 'TRAINING_OFFICER'
+        ? 'Training officer'
+        : const {'COMPANY_OFFICER', 'ACTING_OFFICER'}.contains(mode.role)
+        ? 'Officer · department view'
+        : mode.isAdmin
+        ? 'Department administrator'
         : mode.isInstructor
             ? 'Instructor'
             : mode.isEvaluator
@@ -518,6 +561,8 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
                 : 'Member';
 
     final overdueItems = _assignments.where((a) => _status(a) == 'Overdue').toList();
+    final dueItems = active.where((a) => a.dueDate != null && a.dueDate!.isAfter(DateTime.now())).toList()
+      ..sort((a,b) => a.dueDate!.compareTo(b.dueDate!));
     final waitingItems = _assignments.where((a) => _status(a).toLowerCase().contains('waiting')).toList();
     final returnedItems = _assignments.where((a) => _status(a).toLowerCase().contains('returned')).toList();
 
@@ -531,10 +576,156 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
       );
     }
 
+    final personalSection = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (dueItems.isNotEmpty)
+        Card(child: ListTile(
+          leading: const Icon(Icons.event_outlined),
+          title: const Text('Next deadline'),
+          subtitle: Text('${dueItems.first.taskBookTitle} · ${MaterialLocalizations.of(context).formatCompactDate(dueItems.first.dueDate!.toLocal())}'),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () => _open(dueItems.first),
+        )),
+      FadeSlideIn(
+                    delay: const Duration(milliseconds: 100),
+                    child: _OverviewMetricsRow(
+                      heading: 'My training',
+                      available: _assignmentsAvailable,
+                      activeTaskBooks: assignedTaskBooks.length,
+                      activeAssignments: oneOffAssignments.length,
+                      overdue: overdueItems.length,
+                      waiting: waitingItems.length,
+                      returned: returnedItems.length,
+                      onTaskBooks: () => openOverview('Task Books', Icons.menu_book_outlined, cs.primary, assignedTaskBooks),
+                      onAssignments: () => openOverview('Assignments', Icons.assignment_outlined, cs.primary, oneOffAssignments),
+                      onOverdue: () => openOverview('Overdue', Icons.assignment_late_outlined, FireOpsSemanticColors.red, overdueItems),
+                      onWaiting: () => openOverview('Waiting', Icons.hourglass_bottom_rounded, FireOpsSemanticColors.amber, waitingItems),
+                      onReturned: () => openOverview('Returned', Icons.undo_rounded, FireOpsSemanticColors.red, returnedItems),
+                    ),
+                  ),
+    ]);
+    final attentionSection = FadeSlideIn(
+                    delay: const Duration(milliseconds: 130),
+                    child: _dashboardBox(
+                      id: 'attention',
+                      title: 'Needs Attention',
+                      icon: Icons.notification_important_outlined,
+                      count: _queueAvailable ? _workQueue.length : null,
+                      subtitle: mode.isAdmin ? 'Approvals, overdue work and training follow-up.' : mode.isEvaluator ? 'Evaluations assigned to you and other pending work.' : 'Pending work that needs your next step.',
+                      child: !_queueAvailable && _workQueue.isEmpty
+                          ? ListTile(title: Text(_loading || _refreshing ? 'Loading actions…' : 'Actions unavailable'), subtitle: const Text('Refresh to check current department work.'))
+                          : _CanonicalWorkQueue(items: _workQueue, onTap: _openWorkItem),
+                    ),
+                  );
+    final trainingSection = FadeSlideIn(
+                      delay: const Duration(milliseconds: 220),
+                      child: _dashboardBox(
+                        id: 'instructors',
+                        title: 'Training Sheets',
+                        icon: Icons.school_outlined,
+                        count: _instructorAvailable ? _instructorTraining.length + _rmsActions.where((item) => !_instructorTraining.any((mine) => mine.id == item.id)).length : null,
+                        subtitle: 'Start a class, resume unfinished work, or finalize a sheet.',
+                        child: Column(children: [
+                          if (resumeSheet != null) ...[
+                            ListTile(
+                              key: const Key('resume-last-training-sheet'),
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(Icons.play_circle_outline_rounded),
+                              title: Text(
+                                resumeSheet.id == _rememberedTrainingSheet
+                                    ? 'Resume last sheet'
+                                    : 'Resume Training Sheet',
+                                style: const TextStyle(fontWeight: FontWeight.w800),
+                              ),
+                              subtitle: Text('${resumeSheet.title}\n${resumeSheet.nextStep}'),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => _openClass(resumeSheet.id),
+                            ),
+                            const Divider(height: 12),
+                          ],
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: FilledButton.tonalIcon(
+                              onPressed: _openClasses,
+                              icon: const Icon(Icons.add_rounded),
+                              label: const Text('Start Training Sheet'),
+                            ),
+                          ),
+                          if (resumeSheet != null && resumeSheet.status != 'COMPLETE')
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: OutlinedButton.icon(
+                                onPressed: () => _openClass(resumeSheet.id, roster: true),
+                                icon: const Icon(Icons.qr_code_2_rounded),
+                                label: const Text('Attendance & roster'),
+                              ),
+                            ),
+                          const SizedBox(height: 8),
+                          for (final item in _instructorTraining.where((sheet) => sheet.id != resumeSheet?.id))
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(item.title, maxLines: 3),
+                              subtitle: Text(item.nextStep, maxLines: 4),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => _openClass(item.id),
+                            ),
+                          for (final item in _rmsActions.where((item) => !_instructorTraining.any((mine) => mine.id == item.id)))
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(item.title, maxLines: 3),
+                              subtitle: const Text('Not yet entered into RMS'),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => _openClass(item.id),
+                            ),
+                          if (_instructorTraining.isEmpty && _rmsActions.isEmpty)
+                            ListTile(contentPadding: EdgeInsets.zero, title: Text(_instructorAvailable ? 'No classes awaiting action' : 'Unfinished sheets not yet verified'), subtitle: _instructorAvailable ? null : const Text('Refresh to check current sheets.')),
+                        ]),
+                      ),
+                    );
+    final readinessSection = FadeSlideIn(
+                    delay: const Duration(milliseconds: 250),
+                    child: _dashboardBox(
+                      id: 'eligibility',
+                      title: 'Member readiness',
+                      icon: Icons.verified_user_outlined,
+                      count: null,
+                      child: ListTile(
+                        title: const Text('Look up member qualifications'),
+                        subtitle: const Text('Check who is approved to drive, act as officer, or perform another department role.'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const DepartmentQualificationsPage(focusLookup: true)),
+                        ),
+                      ),
+                    ),
+                  );
+    final completeSection = FadeSlideIn(
+                    delay: const Duration(milliseconds: 280),
+                    child: _dashboardBox(
+                      id: 'complete',
+                      title: 'Complete',
+                      icon: Icons.check_circle_outline_rounded,
+                      count: _assignmentsAvailable ? _assignments.where((a) => _status(a) == 'Complete').length : null,
+                      subtitle: 'Finished items (kept for reference).',
+                      child: !_assignmentsAvailable
+                          ? const Text('Refresh to check completed items.')
+                          : _Section(
+                        title: 'Completed items',
+                        items: _assignments.where((a) => _status(a) == 'Complete').toList(),
+                        status: _status,
+                        onTap: _open,
+                      ),
+                    ),
+                  );
+
     return Scaffold(
       appBar: FirefighterRoadmapAppBar(
         subtitle: deptName,
         actions: [
+          IconButton(
+            tooltip: 'Department action inbox',
+            icon: Badge(isLabelVisible: inbox.unreadCount > 0, label: Text('${inbox.unreadCount}'), child: const Icon(Icons.inbox_outlined)),
+            onPressed: _verifiedAccount ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DepartmentInboxPage())) : null,
+          ),
           IconButton(
             tooltip: 'Department settings',
             onPressed: () => context.push(AppRoutes.departmentSettings),
@@ -602,123 +793,19 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
                       ),
                     ),
                   const SizedBox(height: 10),
-                  FadeSlideIn(
-                    delay: const Duration(milliseconds: 100),
-                    child: _OverviewMetricsRow(
-                      activeTaskBooks: assignedTaskBooks.length,
-                      activeAssignments: oneOffAssignments.length,
-                      overdue: overdueItems.length,
-                      waiting: waitingItems.length,
-                      returned: returnedItems.length,
-                      onTaskBooks: () => openOverview('Task Books', Icons.menu_book_outlined, cs.primary, assignedTaskBooks),
-                      onAssignments: () => openOverview('Assignments', Icons.assignment_outlined, cs.primary, oneOffAssignments),
-                      onOverdue: () => openOverview('Overdue', Icons.assignment_late_outlined, FireOpsSemanticColors.red, overdueItems),
-                      onWaiting: () => openOverview('Waiting', Icons.hourglass_bottom_rounded, FireOpsSemanticColors.amber, waitingItems),
-                      onReturned: () => openOverview('Returned', Icons.undo_rounded, FireOpsSemanticColors.red, returnedItems),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  FadeSlideIn(
-                    delay: const Duration(milliseconds: 130),
-                    child: _dashboardBox(
-                      id: 'attention',
-                      title: 'Needs Attention',
-                      icon: Icons.notification_important_outlined,
-                      count: _workQueue.length,
-                      subtitle: 'Pending work that needs your next step.',
-                      child: _CanonicalWorkQueue(items: _workQueue, onTap: _openWorkItem),
-                    ),
-                  ),
-                  if (canManageTrainingSheets)
-                    FadeSlideIn(
-                      delay: const Duration(milliseconds: 220),
-                      child: _dashboardBox(
-                        id: 'instructors',
-                        title: 'Training Sheets',
-                        icon: Icons.school_outlined,
-                        count: _instructorTraining.length + _rmsActions.where((item) => !_instructorTraining.any((mine) => mine.id == item.id)).length,
-                        subtitle: 'Create classes, finalize training sheets, and handle instructor approvals.',
-                        child: Column(children: [
-                          if (resumeSheet != null) ...[
-                            ListTile(
-                              key: const Key('resume-last-training-sheet'),
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(Icons.play_circle_outline_rounded),
-                              title: Text(
-                                resumeSheet.id == _rememberedTrainingSheet
-                                    ? 'Resume last sheet'
-                                    : 'Resume Training Sheet',
-                                style: const TextStyle(fontWeight: FontWeight.w800),
-                              ),
-                              subtitle: Text('${resumeSheet.title}\n${resumeSheet.nextStep}'),
-                              trailing: const Icon(Icons.chevron_right_rounded),
-                              onTap: () => _openClass(resumeSheet.id),
-                            ),
-                            const Divider(height: 12),
-                          ],
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: FilledButton.tonalIcon(
-                              onPressed: _openClasses,
-                              icon: const Icon(Icons.add_rounded),
-                              label: const Text('Create Training Sheet'),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          for (final item in _instructorTraining.where((sheet) => sheet.id != resumeSheet?.id))
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(item.title, maxLines: 3),
-                              subtitle: Text(item.nextStep, maxLines: 4),
-                              trailing: const Icon(Icons.chevron_right_rounded),
-                              onTap: () => _openClass(item.id),
-                            ),
-                          for (final item in _rmsActions.where((item) => !_instructorTraining.any((mine) => mine.id == item.id)))
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(item.title, maxLines: 3),
-                              subtitle: const Text('Not yet entered into RMS'),
-                              trailing: const Icon(Icons.chevron_right_rounded),
-                              onTap: () => _openClass(item.id),
-                            ),
-                          if (_instructorTraining.isEmpty && _rmsActions.isEmpty)
-                            const ListTile(contentPadding: EdgeInsets.zero, title: Text('No classes awaiting action')),
-                        ]),
-                      ),
-                    ),
-                  FadeSlideIn(
-                    delay: const Duration(milliseconds: 250),
-                    child: _dashboardBox(
-                      id: 'eligibility',
-                      title: 'Check Member Eligibility',
-                      icon: Icons.verified_user_outlined,
-                      count: 0,
-                      child: ListTile(
-                        title: const Text('Look up member qualifications'),
-                        subtitle: const Text('Check who is approved to drive, act as officer, or perform another department role.'),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => const DepartmentQualificationsPage(focusLookup: true)),
-                        ),
-                      ),
-                    ),
-                  ),
-                  FadeSlideIn(
-                    delay: const Duration(milliseconds: 280),
-                    child: _dashboardBox(
-                      id: 'complete',
-                      title: 'Complete',
-                      icon: Icons.check_circle_outline_rounded,
-                      count: _assignments.where((a) => _status(a) == 'Complete').length,
-                      subtitle: 'Finished items (kept for reference).',
-                      child: _Section(
-                        title: 'Completed items',
-                        items: _assignments.where((a) => _status(a) == 'Complete').toList(),
-                        status: _status,
-                        onTap: _open,
-                      ),
-                    ),
-                  ),
+                  if (!_verifiedAccount && _loading)
+                    const Padding(padding: EdgeInsets.all(16), child: Text('Verifying department access…')),
+                  if (_verifiedAccount)
+                    for (final section in departmentHomeSections(mode.role))
+                    // The existing server APIs still authorize every destination.
+                    switch (section) {
+                      DepartmentHomeSection.personal => personalSection,
+                      DepartmentHomeSection.attention => attentionSection,
+                      DepartmentHomeSection.training => trainingSection,
+                      DepartmentHomeSection.readiness => readinessSection,
+                      DepartmentHomeSection.complete => completeSection,
+                    },
+
                 ]),
               ),
             ),
@@ -730,6 +817,8 @@ class _DepartmentTrainingHomePageState extends State<DepartmentTrainingHomePage>
 }
 
 class _OverviewMetricsRow extends StatelessWidget {
+  final String heading;
+  final bool available;
   final int activeTaskBooks;
   final int activeAssignments;
   final int overdue;
@@ -738,6 +827,8 @@ class _OverviewMetricsRow extends StatelessWidget {
   final VoidCallback onTaskBooks, onAssignments, onOverdue, onWaiting, onReturned;
 
   const _OverviewMetricsRow({
+    required this.heading,
+    required this.available,
     required this.activeTaskBooks,
     required this.activeAssignments,
     required this.overdue,
@@ -761,7 +852,7 @@ class _OverviewMetricsRow extends StatelessWidget {
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: onTap,
+          onTap: available ? onTap : null,
           child: Padding(
           padding: const EdgeInsets.all(12),
           child: Row(children: [
@@ -789,21 +880,21 @@ class _OverviewMetricsRow extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Department overview', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
+        Text(heading, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
         const SizedBox(height: 10),
         Row(children: [
-          Expanded(child: metric(onTap: onTaskBooks, label: 'Task books', value: '$activeTaskBooks', icon: Icons.menu_book_outlined, color: trainingBlue)),
+          Expanded(child: metric(onTap: onTaskBooks, label: 'Task books', value: available ? '$activeTaskBooks' : '—', icon: Icons.menu_book_outlined, color: trainingBlue)),
           const SizedBox(width: 12),
-          Expanded(child: metric(onTap: onAssignments, label: 'Assignments', value: '$activeAssignments', icon: Icons.assignment_outlined, color: cs.primary)),
+          Expanded(child: metric(onTap: onAssignments, label: 'Assignments', value: available ? '$activeAssignments' : '—', icon: Icons.assignment_outlined, color: cs.primary)),
         ]),
         const SizedBox(height: 12),
         Row(children: [
-          Expanded(child: metric(onTap: onOverdue, label: 'Overdue', value: '$overdue', icon: Icons.assignment_late_outlined, color: FireOpsSemanticColors.red)),
+          Expanded(child: metric(onTap: onOverdue, label: 'Overdue', value: available ? '$overdue' : '—', icon: Icons.assignment_late_outlined, color: FireOpsSemanticColors.red)),
           const SizedBox(width: 12),
-          Expanded(child: metric(onTap: onWaiting, label: 'Waiting', value: '$waiting', icon: Icons.hourglass_bottom_rounded, color: FireOpsSemanticColors.amber)),
+          Expanded(child: metric(onTap: onWaiting, label: 'Waiting', value: available ? '$waiting' : '—', icon: Icons.hourglass_bottom_rounded, color: FireOpsSemanticColors.amber)),
         ]),
         const SizedBox(height: 12),
-        metric(onTap: onReturned, label: 'Returned', value: '$returned', icon: Icons.undo_rounded, color: FireOpsSemanticColors.red),
+        metric(onTap: onReturned, label: 'Returned', value: available ? '$returned' : '—', icon: Icons.undo_rounded, color: FireOpsSemanticColors.red),
       ],
     );
   }

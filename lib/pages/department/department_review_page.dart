@@ -10,14 +10,15 @@ import 'package:firepath/widgets/app_mode_switcher.dart';
 class DepartmentReviewPage extends StatefulWidget {
   final String? initialReviewId;
   final List<DepartmentReviewItem>? initialReviews;
-  const DepartmentReviewPage({super.key, this.initialReviewId, this.initialReviews});
+  final ResponderRoadmapApi? api;
+  const DepartmentReviewPage({super.key, this.initialReviewId, this.initialReviews, this.api});
 
   @override
   State<DepartmentReviewPage> createState() => _DepartmentReviewPageState();
 }
 
 class _DepartmentReviewPageState extends State<DepartmentReviewPage> {
-  final ResponderRoadmapApi _api = ResponderRoadmapApi();
+  late final ResponderRoadmapApi _api = widget.api ?? ResponderRoadmapApi();
   List<DepartmentReviewItem> _items = const [];
   List<DepartmentClassSummary> _classes = const [];
   bool _loading = true;
@@ -35,7 +36,10 @@ class _DepartmentReviewPageState extends State<DepartmentReviewPage> {
   Future<void> _load({bool useInitialReviews = false}) async {
     final mode = context.read<AppModeController>();
     if (!mode.canReview) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) setState(() {
+        _loading = false;
+        _error = 'Your role does not have evaluator or administrator approval access.';
+      });
       return;
     }
     setState(() {
@@ -46,8 +50,21 @@ class _DepartmentReviewPageState extends State<DepartmentReviewPage> {
       final items = useInitialReviews
           ? widget.initialReviews!
           : await _api.listReviewQueue();
-      final classes = await _api.listClasses();
+      // An individual evaluation must not depend on unrelated class access.
+      // Only the admin roster summary uses this secondary list.
+      var classes = const <DepartmentClassSummary>[];
+      if (widget.initialReviewId == null && mode.isAdmin) {
+        try {
+          classes = await _api.listClasses();
+        } on ResponderRoadmapApiException {
+          // Don't block assigned evaluations if rosters cannot load.
+        }
+      }
       if (!mounted) return;
+      if (!context.read<AppModeController>().canReview) {
+        setState(() => _error = 'Your role no longer has approval access.');
+        return;
+      }
       setState(() {
         _items = items;
         _classes = classes;
@@ -80,6 +97,7 @@ class _DepartmentReviewPageState extends State<DepartmentReviewPage> {
     // or disappear from this evaluator's queue.
     var nextId = item.id;
     while (mounted) {
+      if (!context.read<AppModeController>().canReview) return;
       final current = _items.where((entry) => entry.id == nextId).firstOrNull;
       if (current == null) return;
       final changed = await showModalBottomSheet<bool>(
@@ -91,7 +109,7 @@ class _DepartmentReviewPageState extends State<DepartmentReviewPage> {
           child: _ReviewSheet(
             item: current,
             api: _api,
-            remainingCount: _items.length,
+            remainingCount: openNext ? _items.length : 1,
           ),
         ),
       );
@@ -135,14 +153,16 @@ class _DepartmentReviewPageState extends State<DepartmentReviewPage> {
         body: SafeArea(
           child: Center(
             child: _error == null
-                ? const Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      CircularProgressIndicator(),
-                      SizedBox(height: 14),
-                      Text('Opening assigned evaluation…'),
-                    ],
-                  )
+                ? (_initialReviewOpened
+                    ? const Text('Evaluation open')
+                    : const Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircularProgressIndicator(),
+                          SizedBox(height: 14),
+                          Text('Opening assigned evaluation…'),
+                        ],
+                      ))
                 : Padding(
                     padding: const EdgeInsets.all(24),
                     child: _MessageCard(
@@ -488,7 +508,7 @@ class _ReviewSheetState extends State<_ReviewSheet> {
   }
 
   Future<void> _submit(String result) async {
-    if (_saving) return;
+    if (_saving || !context.read<AppModeController>().canReview) return;
     if (result == 'APPROVED' &&
         _completedSteps.length != widget.item.evaluationSteps.length) {
       setState(() => _error = 'Confirm every required evaluation step before approving.');
@@ -557,7 +577,7 @@ class _ReviewSheetState extends State<_ReviewSheet> {
                 style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             Text(
-              '${widget.remainingCount} waiting · Complete this sign-off to continue to the next.',
+              '${_stageLabel(item.reviewStage)} · ${item.approvedRepetitions} of ${item.repetitionsRequired} repetitions approved',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: cs.onSurfaceVariant,
                   ),
@@ -597,7 +617,7 @@ class _ReviewSheetState extends State<_ReviewSheet> {
             ],
             if (item.evaluationSteps.isNotEmpty) ...[
               const SizedBox(height: 16),
-              Text('Observed steps', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
+              Text('Observed steps (${_completedSteps.length}/${item.evaluationSteps.length})', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
               ...item.evaluationSteps.map(
                 (step) => CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
@@ -637,7 +657,7 @@ class _ReviewSheetState extends State<_ReviewSheet> {
               controller: _notes,
               minLines: 2,
               maxLines: 5,
-              decoration: const InputDecoration(labelText: 'Evaluator notes'),
+              decoration: const InputDecoration(labelText: 'Evaluator notes', helperText: 'Required when returning for correction.'),
             ),
             const SizedBox(height: 8),
             CheckboxListTile(
