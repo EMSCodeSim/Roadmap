@@ -80,7 +80,7 @@ jobs:
       - name: Home and backup sheet widget tests
         timeout-minutes: 3
         run: |
-          flutter test --concurrency=1 test/shift_calendar_test.dart test/home_screen_customization_sheet_test.dart
+          flutter test --concurrency=1 test/shift_calendar_test.dart test/home_screen_customization_sheet_test.dart test/home_training_recommendations_test.dart
           flutter test --concurrency=1 test/home_overview_test.dart
           flutter test --concurrency=1 test/portfolio_backup_sheet_test.dart
 
