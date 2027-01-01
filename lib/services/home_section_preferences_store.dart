@@ -23,6 +23,9 @@ class HomeSectionPreferencesStore {
     ),
     HomeSectionPreference(type: HomeSectionType.jobSearch, visible: false),
     HomeSectionPreference(type: HomeSectionType.dailyQuiz, visible: true),
+    HomeSectionPreference(type: HomeSectionType.fireDailyQuiz, visible: true),
+    HomeSectionPreference(type: HomeSectionType.hazmatDailyQuiz, visible: true),
+    HomeSectionPreference(type: HomeSectionType.districtMappingAcademy, visible: true),
     HomeSectionPreference(type: HomeSectionType.trainingIdeas, visible: true),
     HomeSectionPreference(type: HomeSectionType.department, visible: false),
   ];
@@ -41,7 +44,21 @@ class HomeSectionPreferencesStore {
         }
       }
       for (final fallback in defaults) {
-        if (seen.add(fallback.type)) parsed.add(fallback);
+        if (!seen.add(fallback.type)) continue;
+        // Insert new training shortcuts immediately after the previous
+        // shortcut if present, without reordering any existing preferences.
+        final previous = switch (fallback.type) {
+          HomeSectionType.fireDailyQuiz => HomeSectionType.dailyQuiz,
+          HomeSectionType.hazmatDailyQuiz => HomeSectionType.fireDailyQuiz,
+          HomeSectionType.districtMappingAcademy => HomeSectionType.hazmatDailyQuiz,
+          _ => null,
+        };
+        final previousIndex = parsed.indexWhere((item) => item.type == previous);
+        if (previous != null && previousIndex >= 0) {
+          parsed.insert(previousIndex + 1, fallback);
+        } else {
+          parsed.add(fallback);
+        }
       }
       return parsed;
     } catch (error) {

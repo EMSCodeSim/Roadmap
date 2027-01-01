@@ -23,7 +23,9 @@ import 'package:firepath/widgets/unread_pulse_indicator.dart';
 
 /// A compact daily overview. Lifelong history lives in Career Timeline.
 class VisualHomePage extends StatefulWidget {
-  const VisualHomePage({super.key});
+  const VisualHomePage({super.key, this.externalLauncher});
+
+  final Future<bool> Function(Uri uri)? externalLauncher;
 
   @override
   State<VisualHomePage> createState() => _VisualHomePageState();
@@ -134,15 +136,13 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
         primaryLabel: 'Open',
         onPrimary: () => context.push(AppRoutes.jobSearch),
       ),
-      HomeSectionType.dailyQuiz: _SimpleHomeCard(
-        title: 'Daily Quiz',
-        icon: Icons.quiz_outlined,
-        bodyTitle: 'Five-minute quiz',
-        bodySubtitle: 'A quick knowledge check from EMSCodeSim.',
-        meta: const _CardMeta(icon: Icons.schedule_rounded, label: '≈ 5 min'),
-        primaryLabel: 'Start Quiz',
-        onPrimary: () => _openExternal(Uri.parse('https://emscodesim.com/quiz/')),
-      ),
+      for (final section in HomeSectionType.values)
+        if (section.trainingShortcutUri != null)
+          section: _HomeTrainingShortcut(
+            key: ValueKey('home_training_shortcut_${section.name}'),
+            section: section,
+            onOpen: () => _openExternal(section.trainingShortcutUri!),
+          ),
       HomeSectionType.trainingIdeas: _TrainingIdeasCard(
         onOpenEms: () => _openExternal(Uri.parse('https://emscodesim.com/roadmap/')),
         onOpenFire: () => _openExternal(Uri.parse('https://fireopssim.com/roadmap/')),
@@ -219,18 +219,13 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
   }
 
   Future<void> _openExternal(Uri uri) async {
-    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    final opened = await (widget.externalLauncher?.call(uri) ??
+        launchUrl(uri, mode: LaunchMode.externalApplication));
     if (!opened && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to open this resource.')));
     }
   }
 
-}
-
-class _CardMeta {
-  final IconData icon;
-  final String label;
-  const _CardMeta({required this.icon, required this.label});
 }
 
 class _HomeSectionFrame extends StatelessWidget {
@@ -539,7 +534,6 @@ class _SimpleHomeCard extends StatelessWidget {
   final IconData icon;
   final String bodyTitle;
   final String bodySubtitle;
-  final _CardMeta? meta;
   final String primaryLabel;
   final VoidCallback onPrimary;
 
@@ -550,7 +544,6 @@ class _SimpleHomeCard extends StatelessWidget {
     required this.bodySubtitle,
     required this.primaryLabel,
     required this.onPrimary,
-    this.meta,
   });
 
   @override
@@ -596,7 +589,6 @@ class _SimpleHomeCard extends StatelessWidget {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  if (meta != null) HeaderPill(icon: meta!.icon, label: meta!.label, color: accent),
                   const Spacer(),
                   SizedBox(height: AppTouchTargets.minButtonHeight, child: FilledButton(onPressed: onPrimary, child: Text(primaryLabel))),
                 ],
@@ -604,6 +596,48 @@ class _SimpleHomeCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Compact, single-tap training links; each is independently customizable.
+class _HomeTrainingShortcut extends StatelessWidget {
+  const _HomeTrainingShortcut({
+    super.key,
+    required this.section,
+    required this.onOpen,
+  });
+
+  final HomeSectionType section;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        leading: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: cs.secondary.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+          ),
+          alignment: Alignment.center,
+          child: Icon(section.icon, color: cs.secondary),
+        ),
+        title: Text(
+          section.label,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        subtitle: Text(section.description),
+        trailing: const Icon(Icons.open_in_new_rounded),
+        onTap: onOpen,
       ),
     );
   }

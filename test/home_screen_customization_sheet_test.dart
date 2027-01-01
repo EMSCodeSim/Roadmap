@@ -3,10 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:firepath/models/home_section_preference.dart';
 import 'package:firepath/services/home_section_preferences_store.dart';
+import 'package:firepath/services/local_store.dart';
 import 'package:firepath/widgets/home_screen_customization_sheet.dart';
 
 void main() {
-  test('new users start with only the five primary Home sections enabled', () {
+  test('new users start with the primary Home sections and all four shortcuts enabled', () {
     final visible = HomeSectionPreferencesStore.defaults
         .where((item) => item.visible)
         .map((item) => item.type)
@@ -19,6 +20,9 @@ void main() {
         HomeSectionType.nextStep,
         HomeSectionType.needsAttention,
         HomeSectionType.dailyQuiz,
+        HomeSectionType.fireDailyQuiz,
+        HomeSectionType.hazmatDailyQuiz,
+        HomeSectionType.districtMappingAcademy,
         HomeSectionType.trainingIdeas,
       },
     );
@@ -33,6 +37,78 @@ void main() {
         HomeSectionType.department,
       },
     );
+  });
+
+  test('legacy visibility and order are preserved, with new shortcuts enabled', () async {
+    final storage = _MemoryHomeLocalStore([
+      {'type': 'trainingIdeas', 'visible': false},
+      {'type': 'dailyQuiz', 'visible': false},
+      {'type': 'goal', 'visible': true},
+    ]);
+    final store = HomeSectionPreferencesStore(store: storage);
+    final items = await store.load();
+    expect(items.take(6).map((item) => item.type), [
+      HomeSectionType.trainingIdeas,
+      HomeSectionType.dailyQuiz,
+      HomeSectionType.fireDailyQuiz,
+      HomeSectionType.hazmatDailyQuiz,
+      HomeSectionType.districtMappingAcademy,
+      HomeSectionType.goal,
+    ]);
+    expect(items.firstWhere((item) => item.type == HomeSectionType.dailyQuiz).visible, isFalse);
+    for (final type in [
+      HomeSectionType.fireDailyQuiz,
+      HomeSectionType.hazmatDailyQuiz,
+      HomeSectionType.districtMappingAcademy,
+    ]) {
+      expect(items.firstWhere((item) => item.type == type).visible, isTrue);
+    }
+    final updated = items.map((item) => item.type == HomeSectionType.hazmatDailyQuiz
+        ? item.copyWith(visible: false)
+        : item).toList();
+    expect(await store.save(updated), isTrue);
+    final reloaded = await store.load();
+    expect(reloaded.map((item) => item.toJson()), updated.map((item) => item.toJson()));
+  });
+
+  testWidgets('four shortcuts have independent settings switches', (tester) async {
+    final store = _FakeHomeSectionStore();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: Builder(builder: (context) {
+        return TextButton(
+          onPressed: () => showModalBottomSheet<bool>(
+            context: context,
+            isScrollControlled: true,
+            builder: (_) => HomeScreenCustomizationSheet(store: store),
+          ),
+          child: const Text('Open customization'),
+        );
+      })),
+    ));
+    await tester.tap(find.text('Open customization'));
+    await tester.pumpAndSettle();
+    final shortcuts = [
+      HomeSectionType.dailyQuiz,
+      HomeSectionType.fireDailyQuiz,
+      HomeSectionType.hazmatDailyQuiz,
+      HomeSectionType.districtMappingAcademy,
+    ];
+    for (final type in shortcuts) {
+      final toggle = find.byKey(Key('home_section_toggle_${type.name}'));
+      await tester.scrollUntilVisible(toggle, 150, scrollable: find.byType(Scrollable).first);
+      expect(tester.widget<Switch>(toggle).value, isTrue);
+      if (type == HomeSectionType.fireDailyQuiz || type == HomeSectionType.districtMappingAcademy) {
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(tester.widget<Switch>(toggle).value, isFalse);
+      }
+    }
+    await tester.tap(find.text('Save Home Screen'));
+    await tester.pumpAndSettle();
+    for (final type in shortcuts) {
+      expect(store.saved!.firstWhere((item) => item.type == type).visible,
+          type != HomeSectionType.fireDailyQuiz && type != HomeSectionType.districtMappingAcademy);
+    }
   });
 
   testWidgets('users can choose and save visual Home sections', (tester) async {
@@ -55,7 +131,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.byKey(const Key('home_section_toggle_jobSearch')),
       250,
-      scrollable: find.byType(ReorderableListView),
+      scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Job search findings'), findsOneWidget);
 
@@ -74,6 +150,20 @@ void main() {
       isTrue,
     );
   });
+}
+
+class _MemoryHomeLocalStore extends LocalStore {
+  _MemoryHomeLocalStore(this.items);
+  List<Map<String, dynamic>> items;
+
+  @override
+  Future<List<Map<String, dynamic>>> loadJsonList(String key) async => items;
+
+  @override
+  Future<bool> saveJsonChecked(String key, Object value) async {
+    items = (value as List).cast<Map<String, dynamic>>();
+    return true;
+  }
 }
 
 class _FakeHomeSectionStore extends HomeSectionPreferencesStore {
