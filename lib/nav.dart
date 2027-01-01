@@ -323,7 +323,8 @@ class AppRouter {
                         pageBuilder: (context, state) {
                           final classId = state.pathParameters['id']!;
                           final showQr = state.uri.queryParameters['qr'] == '1';
-                          return MaterialPage(child: DepartmentClassDetailPage(classId: classId, showQrOnOpen: showQr));
+                          final showRoster = state.uri.queryParameters['roster'] == '1';
+                          return MaterialPage(child: DepartmentClassDetailPage(classId: classId, showQrOnOpen: showQr, showRosterOnOpen: showRoster));
                         },
                       ),
                     ],

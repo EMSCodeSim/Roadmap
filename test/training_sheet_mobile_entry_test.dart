@@ -1,5 +1,8 @@
 import 'package:firepath/pages/department/department_classes_page.dart';
 import 'package:firepath/services/responder_roadmap_api.dart';
+import 'package:firepath/services/department_link_store.dart';
+import 'package:firepath/services/training_sheet_skill_draft_store.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:firepath/services/training_sheet_resume_store.dart';
 import 'package:firepath/state/app_mode_controller.dart';
 import 'package:flutter/material.dart';
@@ -16,6 +19,17 @@ class _TrainingApi extends ResponderRoadmapApi {
   _TrainingApi({this.failTemplates = false});
   final bool failTemplates;
   int templateReads = 0;
+
+  @override
+  Future<ResponderRoadmapSession> currentSession() async => const ResponderRoadmapSession(
+    userId: 'instructor-a', email: 'example@example.invalid', name: 'Instructor',
+    departmentId: 'department-a', departmentName: 'Example department', membershipId: 'instructor-membership',
+    role: 'INSTRUCTOR', rank: null,
+  );
+
+  @override
+  Future<DepartmentClassDetail> getClass(String classId) async => detailFixture(classId);
+
 
   @override
   Future<List<DepartmentClassSummary>> listClasses() async => [];
@@ -54,6 +68,24 @@ InstructorTrainingAttention sheet(
   rmsStatus: rmsStatus,
   instructorApprovedAt: null,
 );
+
+DepartmentClassDetail detailFixture(String id, {String? revision, String attendance = 'PRESENT'}) =>
+    DepartmentClassDetail.fromJson({
+      'id': id,
+      'title': 'Practice class',
+      'status': 'ACTIVE',
+      'roster': [
+        {'id': 'member-a', 'name': 'Practice student', 'attendance': attendance,
+          'results': revision == null ? [] : [
+            {'requirementId': 'skill-a', 'result': 'PASS', 'updatedAt': revision},
+          ]},
+      ],
+      'sections': [
+        {'id': 'section-a', 'title': 'Skills', 'skills': [
+          {'id': 'skill-a', 'title': 'Practice skill', 'required': true},
+        ]},
+      ],
+    });
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -99,6 +131,51 @@ void main() {
       );
     },
   );
+
+  test('unfinished results are scoped and preserve their original revision', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    const store = TrainingSheetSkillDraftStore();
+    final key = TrainingSheetSkillDraftStore.key('department-a', 'instructor-a', 'class-a');
+    const draft = TrainingSheetSkillDraft(
+      enrollmentId: 'member-a', requirementId: 'skill-a', result: 'FAIL',
+      notes: 'Review observed result', expectedUpdatedAt: 'first-revision',
+    );
+    await store.save(key, [draft]);
+    expect(await store.load(TrainingSheetSkillDraftStore.key('department-b', 'instructor-a', 'class-a')), isEmpty);
+    expect(await store.load(TrainingSheetSkillDraftStore.key('department-a', 'instructor-b', 'class-a')), isEmpty);
+    expect(await store.load(TrainingSheetSkillDraftStore.key('department-a', 'instructor-a', 'class-b')), isEmpty);
+    final restored = (await store.load(key)).single;
+    expect(restored.notes, draft.notes);
+    expect(restored.matchesRevision(detailFixture('class-a', revision: 'first-revision')), isTrue);
+    expect(restored.matchesRevision(detailFixture('class-a', revision: 'newer-revision')), isFalse);
+    expect(restored.appliesTo(detailFixture('class-a', attendance: 'ABSENT')), isFalse);
+    await store.save(key, []);
+    expect(await store.load(key), isEmpty);
+  });
+
+  testWidgets('direct roster opens attendance and continues to individual evaluation on phone', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({});
+    final api = _TrainingApi();
+    final mode = _InstructorMode();
+    await mode.setDepartmentLink(DepartmentLink.fromSession(await api.currentSession()));
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(ChangeNotifierProvider<AppModeController>.value(
+      value: mode,
+      child: MaterialApp(home: DepartmentClassDetailPage(classId: 'class-a', api: api, showRosterOnOpen: true)),
+    ));
+    await tester.pumpAndSettle();
+    final next = find.text('Continue to skills & evaluations');
+    await tester.ensureVisible(next);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(find.text('Grade individual students'), findsOneWidget);
+    expect(find.text('Practice student'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final failTemplates in [false, true]) {
     testWidgets(
