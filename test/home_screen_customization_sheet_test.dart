@@ -6,7 +6,7 @@ import 'package:firepath/services/home_section_preferences_store.dart';
 import 'package:firepath/widgets/home_screen_customization_sheet.dart';
 
 void main() {
-  test('new users start with only the five primary Home sections enabled', () {
+  test('new users start with the six primary Home sections enabled', () {
     final visible = HomeSectionPreferencesStore.defaults
         .where((item) => item.visible)
         .map((item) => item.type)
@@ -15,6 +15,7 @@ void main() {
     expect(
       visible,
       {
+        HomeSectionType.shiftCalendar,
         HomeSectionType.goal,
         HomeSectionType.nextStep,
         HomeSectionType.needsAttention,
@@ -48,6 +49,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Customize Home Screen'), findsOneWidget);
+    expect(find.text('Shift calendar'), findsOneWidget);
     expect(find.text('Career goal'), findsOneWidget);
     expect(find.text('Next best step'), findsOneWidget);
     expect(find.text('Needs attention'), findsOneWidget);
@@ -55,7 +57,10 @@ void main() {
     await tester.scrollUntilVisible(
       find.byKey(const Key('home_section_toggle_jobSearch')),
       250,
-      scrollable: find.byType(ReorderableListView),
+      scrollable: find.descendant(
+        of: find.byType(ReorderableListView),
+        matching: find.byType(Scrollable),
+      ),
     );
     expect(find.text('Job search findings'), findsOneWidget);
 

@@ -80,6 +80,7 @@ jobs:
       - name: Home and backup sheet widget tests
         timeout-minutes: 3
         run: |
+          flutter test --concurrency=1 test/shift_calendar_test.dart test/home_screen_customization_sheet_test.dart
           flutter test --concurrency=1 test/home_overview_test.dart
           flutter test --concurrency=1 test/portfolio_backup_sheet_test.dart
 
@@ -131,11 +132,33 @@ jobs:
       - name: Build web release
         run: flutter build web --release
 
+      - name: Create disposable Android signing key for CI validation
+        # These builds verify release-mode compilation and packaging only.
+        # Never use this key or the resulting packages for store distribution.
+        shell: bash
+        run: |
+          set -euo pipefail
+          key_path="${RUNNER_TEMP}/roadmap-ci-validation.jks"
+          key_password="$(openssl rand -hex 24)"
+          echo "::add-mask::$key_password"
+          keytool -genkeypair -noprompt -storetype JKS -keystore "$key_path" \
+            -storepass "$key_password" -keypass "$key_password" \
+            -alias ci-validation -keyalg RSA -keysize 2048 -validity 30 \
+            -dname "CN=Roadmap CI Validation Only"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=ci-validation\nkeyPassword=%s\n' \
+            "$key_path" "$key_password" "$key_password" > android/key.properties
+          chmod 600 android/key.properties "$key_path"
+
       - name: Build Android APK release
         run: flutter build apk --release
 
       - name: Build Android App Bundle release
         run: flutter build appbundle --release
+
+      - name: Remove disposable Android signing material
+        if: always()
+        shell: bash
+        run: rm -f android/key.properties "${RUNNER_TEMP}/roadmap-ci-validation.jks"
 
   full-test-suite:
     needs: validate
