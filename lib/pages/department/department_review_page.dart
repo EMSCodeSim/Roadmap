@@ -109,7 +109,7 @@ class _DepartmentReviewPageState extends State<DepartmentReviewPage> {
           child: _ReviewSheet(
             item: current,
             api: _api,
-            remainingCount: _items.length,
+            remainingCount: openNext ? _items.length : 1,
           ),
         ),
       );
@@ -153,14 +153,16 @@ class _DepartmentReviewPageState extends State<DepartmentReviewPage> {
         body: SafeArea(
           child: Center(
             child: _error == null
-                ? const Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      CircularProgressIndicator(),
-                      SizedBox(height: 14),
-                      Text('Opening assigned evaluation…'),
-                    ],
-                  )
+                ? (_initialReviewOpened
+                    ? const Text('Evaluation open')
+                    : const Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircularProgressIndicator(),
+                          SizedBox(height: 14),
+                          Text('Opening assigned evaluation…'),
+                        ],
+                      ))
                 : Padding(
                     padding: const EdgeInsets.all(24),
                     child: _MessageCard(
