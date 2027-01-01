@@ -95,7 +95,20 @@ void main() {
     ];
     for (final type in shortcuts) {
       final toggle = find.byKey(Key('home_section_toggle_${type.name}'));
-      await tester.scrollUntilVisible(toggle, 150, scrollable: find.byType(Scrollable).first);
+      await tester.scrollUntilVisible(
+        toggle,
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      // Center the built switch in the list viewport; a lazily built row
+      // can otherwise be underneath the modal's fixed heading.
+      await Scrollable.ensureVisible(
+        tester.element(toggle),
+        alignment: 0.5,
+        duration: Duration.zero,
+      );
+      await tester.pumpAndSettle();
+      expect(toggle.hitTestable(), findsOneWidget);
       expect(tester.widget<Switch>(toggle).value, isTrue);
       if (type == HomeSectionType.fireDailyQuiz || type == HomeSectionType.districtMappingAcademy) {
         await tester.tap(toggle);
