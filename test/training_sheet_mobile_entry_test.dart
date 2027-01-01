@@ -211,8 +211,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Submit or discard unfinished skill selections before reviewing the sheet.'), findsOneWidget);
     final discard = find.text('Discard unfinished selections');
+    await tester.drag(find.byType(ListView).first, const Offset(0, -300));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(discard);
-    await tester.tap(discard);
+    await tester.pumpAndSettle();
+    expect(discard.hitTestable(), findsOneWidget);
+    await tester.tap(discard.hitTestable());
     await tester.pumpAndSettle();
     await tester.tap(find.text('Discard selections'));
     await tester.pumpAndSettle();
