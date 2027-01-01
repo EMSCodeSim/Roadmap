@@ -8,6 +8,9 @@ enum HomeSectionType {
   careerSnapshot,
   jobSearch,
   dailyQuiz,
+  fireDailyQuiz,
+  hazmatDailyQuiz,
+  districtMappingAcademy,
   trainingIdeas,
   department,
 }
@@ -20,7 +23,10 @@ extension HomeSectionTypeX on HomeSectionType {
         HomeSectionType.needsAttention => 'Needs attention',
         HomeSectionType.careerSnapshot => 'Career snapshot',
         HomeSectionType.jobSearch => 'Job search findings',
-        HomeSectionType.dailyQuiz => 'Daily quiz',
+        HomeSectionType.dailyQuiz => 'EMS Daily Quiz',
+        HomeSectionType.fireDailyQuiz => 'Fire Daily Quiz',
+        HomeSectionType.hazmatDailyQuiz => 'HazMat Daily Quiz',
+        HomeSectionType.districtMappingAcademy => 'District Mapping Academy',
         HomeSectionType.trainingIdeas => 'Training ideas',
         HomeSectionType.department => 'Department',
       };
@@ -35,11 +41,27 @@ extension HomeSectionTypeX on HomeSectionType {
           'Monthly activity, training hours, and credentials',
         HomeSectionType.jobSearch =>
           'Verified jobs matching your saved requirements',
-        HomeSectionType.dailyQuiz => 'A short EMS knowledge check each day',
+        HomeSectionType.dailyQuiz => 'Daily EMT and paramedic knowledge practice',
+        HomeSectionType.fireDailyQuiz => 'Daily firefighter knowledge practice',
+        HomeSectionType.hazmatDailyQuiz => 'Awareness and Operations knowledge practice',
+        HomeSectionType.districtMappingAcademy => 'Practice local streets and response routes',
         HomeSectionType.trainingIdeas =>
           'Fire and EMS drills, scenarios, and practice',
         HomeSectionType.department =>
           'Department actions and unread updates when connected',
+      };
+
+  /// External destinations for the four optional Home training shortcuts.
+  /// Keep the legacy dailyQuiz identifier so existing saved preferences survive.
+  Uri? get trainingShortcutUri => switch (this) {
+        HomeSectionType.dailyQuiz => Uri.parse('https://emscodesim.com/quiz/'),
+        HomeSectionType.fireDailyQuiz =>
+          Uri.parse('https://fireopssim.com/daily-fire-quiz.html'),
+        HomeSectionType.hazmatDailyQuiz =>
+          Uri.parse('https://fireopssim.com/daily-hazmat-quiz.html'),
+        HomeSectionType.districtMappingAcademy =>
+          Uri.parse('https://fireopssim.com/district-mapping-academy.html'),
+        _ => null,
       };
 
   IconData get icon => switch (this) {
@@ -49,7 +71,10 @@ extension HomeSectionTypeX on HomeSectionType {
         HomeSectionType.needsAttention => Icons.notifications_active_outlined,
         HomeSectionType.careerSnapshot => Icons.insights_outlined,
         HomeSectionType.jobSearch => Icons.work_outline_rounded,
-        HomeSectionType.dailyQuiz => Icons.quiz_outlined,
+        HomeSectionType.dailyQuiz => Icons.medical_services_outlined,
+        HomeSectionType.fireDailyQuiz => Icons.local_fire_department_outlined,
+        HomeSectionType.hazmatDailyQuiz => Icons.warning_amber_rounded,
+        HomeSectionType.districtMappingAcademy => Icons.map_outlined,
         HomeSectionType.trainingIdeas => Icons.school_outlined,
         HomeSectionType.department => Icons.apartment_outlined,
       };

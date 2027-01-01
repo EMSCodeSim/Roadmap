@@ -189,7 +189,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   leading: const Icon(Icons.dashboard_customize_outlined),
                   title: const Text('Customize Home Screen'),
                   subtitle: const Text(
-                    'Choose, hide, and arrange your Home sections',
+                    'Choose, hide, and arrange quizzes, mapping, and other Home sections',
                   ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _customizeHomeScreen,

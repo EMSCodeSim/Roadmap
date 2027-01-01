@@ -98,6 +98,63 @@ void main() {
     timeout: const Timeout(Duration(seconds: 45)),
   );
 
+  testWidgets('Home opens each training shortcut and respects hidden preferences', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final app = AppState();
+    await tester.runAsync(app.bootstrap);
+    final opened = <Uri>[];
+    const links = {
+      HomeSectionType.dailyQuiz: 'https://emscodesim.com/quiz/',
+      HomeSectionType.fireDailyQuiz: 'https://fireopssim.com/daily-fire-quiz.html',
+      HomeSectionType.hazmatDailyQuiz: 'https://fireopssim.com/daily-hazmat-quiz.html',
+      HomeSectionType.districtMappingAcademy: 'https://fireopssim.com/district-mapping-academy.html',
+    };
+    Widget home(Key key) => MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => AppModeController()),
+        ChangeNotifierProvider<AppState>.value(value: app),
+        ChangeNotifierProvider(create: (_) => DepartmentInboxController()),
+      ],
+      child: MaterialApp(home: VisualHomePage(key: key, externalLauncher: (uri) async {
+        opened.add(uri);
+        return true;
+      })),
+    );
+
+    await tester.pumpWidget(home(const ValueKey('default')));
+    await tester.pump(const Duration(milliseconds: 400));
+    for (final entry in links.entries) {
+      final tile = find.byKey(ValueKey('home_training_shortcut_${entry.key.name}'));
+      await tester.scrollUntilVisible(tile, 180, scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(tile);
+      await tester.pump();
+      expect(opened.last.toString(), entry.value);
+    }
+    expect(opened.length, 4);
+
+    // Persist a hidden HazMat shortcut, then rebuild Home like a new session.
+    await tester.runAsync(() async {
+      final preferences = await HomeSectionPreferencesStore().load();
+      expect(await HomeSectionPreferencesStore().save(preferences.map((item) =>
+          item.type == HomeSectionType.hazmatDailyQuiz ? item.copyWith(visible: false) : item).toList()), isTrue);
+    });
+    await tester.pumpWidget(home(const ValueKey('customized')));
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final mapping = find.byKey(const ValueKey('home_training_shortcut_districtMappingAcademy'));
+    await tester.scrollUntilVisible(mapping, 180, scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)));
+    expect(mapping, findsOneWidget);
+    expect(find.byKey(const ValueKey('home_training_shortcut_hazmatDailyQuiz')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Career Snapshot reflects a Quick Add save without refresh', (
     tester,
   ) async {
