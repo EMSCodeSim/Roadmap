@@ -1279,6 +1279,27 @@ class ResponderRoadmapApi {
         .toList(growable: false);
   }
 
+  /// Read only the authenticated member's assignments, pinning both requests
+  /// to the same token so a concurrent account switch cannot mix calendars.
+  Future<List<DepartmentTaskBookAssignment>> listCalendarAssignments({
+    required String userId,
+    required String departmentId,
+  }) async {
+    final token = (await _secureStorage.read(key: _tokenKey))?.trim() ?? '';
+    if (token.isEmpty) throw const ResponderRoadmapApiException('Connect your department first.');
+    final session = ResponderRoadmapSession.fromJson(_asMap(
+        await _request('GET', 'auth/me', sessionToken: token)));
+    if (!session.hasDepartment || session.userId != userId || session.departmentId != departmentId) {
+      throw const ResponderRoadmapApiException('Department session changed. Refresh your connection.');
+    }
+    final data = await _request('GET', 'app/assignments', sessionToken: token);
+    if (((await _secureStorage.read(key: _tokenKey))?.trim() ?? '') != token || data is! List) {
+      throw const ResponderRoadmapApiException('Department session changed or assignments unavailable.');
+    }
+    return data.whereType<Map>().map((item) =>
+        DepartmentTaskBookAssignment.fromJson(Map<String, dynamic>.from(item))).toList(growable: false);
+  }
+
   Future<DepartmentWorkQueue> getWorkQueue() async =>
       DepartmentWorkQueue.fromJson(_asMap(await _request('GET', 'app/work-queue')));
 
@@ -2165,6 +2186,7 @@ class ResponderRoadmapApi {
     String path, {
     Map<String, dynamic>? body,
     bool authenticated = true,
+    String? sessionToken,
   }) async {
     final timer = Stopwatch()..start();
     final uri = Uri.parse('$baseUrl/$path');
@@ -2173,7 +2195,7 @@ class ResponderRoadmapApi {
       'Content-Type': 'application/json',
     };
     if (authenticated) {
-      final token = (await _secureStorage.read(key: _tokenKey))?.trim() ?? '';
+      final token = sessionToken ?? ((await _secureStorage.read(key: _tokenKey))?.trim() ?? '');
       if (token.isEmpty) {
         throw const ResponderRoadmapApiException(
           'Connect your ResponderRoadmap account first.',
@@ -2234,7 +2256,8 @@ class ResponderRoadmapApi {
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final errorMessage = decoded is Map ? (decoded['error'] as String?) : null;
-      if (response.statusCode == 401) {
+      if (response.statusCode == 401 && (sessionToken == null ||
+          ((await _secureStorage.read(key: _tokenKey))?.trim() ?? '') == sessionToken)) {
         await _secureStorage.delete(key: _tokenKey);
       }
       throw ResponderRoadmapApiException(

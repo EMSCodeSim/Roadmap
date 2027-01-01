@@ -11,6 +11,7 @@ class HomeSectionPreferencesStore {
       : _store = store ?? LocalStore();
 
   static const List<HomeSectionPreference> defaults = [
+    HomeSectionPreference(type: HomeSectionType.shiftCalendar, visible: true),
     HomeSectionPreference(type: HomeSectionType.goal, visible: true),
     HomeSectionPreference(type: HomeSectionType.nextStep, visible: true),
     HomeSectionPreference(
@@ -45,6 +46,10 @@ class HomeSectionPreferencesStore {
       }
       for (final fallback in defaults) {
         if (!seen.add(fallback.type)) continue;
+        if (fallback.type == HomeSectionType.shiftCalendar) {
+          parsed.insert(0, fallback);
+          continue;
+        }
         // Insert new training shortcuts immediately after the previous
         // shortcut if present, without reordering any existing preferences.
         final previous = switch (fallback.type) {

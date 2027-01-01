@@ -33,8 +33,12 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
 
+    expect(find.text('Shift calendar'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Career goal'), 150);
     expect(find.text('Career goal'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Next best step'), 150);
     expect(find.text('Next best step'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Needs attention'), 150);
     expect(find.text('Needs attention'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Credentials'), 200);
     expect(find.text('Credentials'), findsOneWidget);

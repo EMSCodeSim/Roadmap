@@ -16,6 +16,7 @@ import 'package:firepath/state/app_mode_controller.dart';
 import 'package:firepath/state/app_state.dart';
 import 'package:firepath/state/department_inbox_controller.dart';
 import 'package:firepath/widgets/app_card_tile.dart';
+import 'package:firepath/widgets/home_shift_calendar.dart';
 import 'package:firepath/widgets/compact_page_header.dart';
 import 'package:firepath/widgets/modern_motion.dart';
 import 'package:firepath/widgets/public_safety_metric_tile.dart';
@@ -37,6 +38,7 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
 
   List<CareerRecord> _records = const [];
   int _recordLoadRevision = 0;
+  int _calendarRefreshRevision = 0;
   List<HomeSectionPreference> _homeSections = List<HomeSectionPreference>.from(HomeSectionPreferencesStore.defaults);
 
   @override
@@ -72,7 +74,10 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
     setState(() => _homeSections = sections);
   }
 
-  Future<void> _refresh() async => Future.wait([_loadRecords(), _loadHomeSections()]);
+  Future<void> _refresh() async {
+    setState(() => _calendarRefreshRevision++);
+    await Future.wait([_loadRecords(), _loadHomeSections()]);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -97,6 +102,7 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
     final nextStepSubtitle = nextStep == null ? 'Keep documenting the work that is shaping your career.' : 'Open the same requirement and skills checklist used in your Roadmap.';
 
     final sectionWidgets = <HomeSectionType, Widget>{
+      HomeSectionType.shiftCalendar: HomeShiftCalendar(refreshRevision: _calendarRefreshRevision),
       HomeSectionType.goal: _HomeGoalCard(
         goalTitle: app.selectedGoal?.title,
         percent: roadmap?.percentComplete,

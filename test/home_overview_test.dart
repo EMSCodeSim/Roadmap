@@ -72,10 +72,18 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Career goal'), findsOneWidget);
-      expect(find.text('Next best step'), findsOneWidget);
-      expect(find.text('Needs attention'), findsOneWidget);
-      expect(find.text('Credentials'), findsOneWidget);
+      expect(find.text('Shift calendar'), findsOneWidget);
+      for (final title in ['Career goal', 'Next best step', 'Needs attention', 'Credentials']) {
+        await tester.scrollUntilVisible(
+          find.text(title),
+          150,
+          scrollable: find.descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(find.text(title), findsOneWidget);
+      }
       expect(find.text('YOUR CAREER'), findsNothing);
       expect(find.text('Add detailed career history'), findsNothing);
       expect(find.text('Unfinished records'), findsNothing);
@@ -121,7 +129,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     for (final entry in links.entries) {
       final tile = find.byKey(ValueKey('home_training_shortcut_${entry.key.name}'));
-      await tester.scrollUntilVisible(tile, 180, scrollable: find.byType(Scrollable).first);
+      await tester.scrollUntilVisible(tile, 180, scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(tile);
       await tester.pump();
@@ -141,7 +149,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     final mapping = find.byKey(const ValueKey('home_training_shortcut_districtMappingAcademy'));
-    await tester.scrollUntilVisible(mapping, 180, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(mapping, 180, scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)));
     expect(mapping, findsOneWidget);
     expect(find.byKey(const ValueKey('home_training_shortcut_hazmatDailyQuiz')), findsNothing);
     expect(tester.takeException(), isNull);

@@ -16,6 +16,7 @@ void main() {
     expect(
       visible,
       {
+        HomeSectionType.shiftCalendar,
         HomeSectionType.goal,
         HomeSectionType.nextStep,
         HomeSectionType.needsAttention,
@@ -47,7 +48,8 @@ void main() {
     ]);
     final store = HomeSectionPreferencesStore(store: storage);
     final items = await store.load();
-    expect(items.take(6).map((item) => item.type), [
+    expect(items.take(7).map((item) => item.type), [
+      HomeSectionType.shiftCalendar,
       HomeSectionType.trainingIdeas,
       HomeSectionType.dailyQuiz,
       HomeSectionType.fireDailyQuiz,
@@ -98,7 +100,10 @@ void main() {
       await tester.scrollUntilVisible(
         toggle,
         150,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: find.descendant(
+          of: find.byType(ReorderableListView),
+          matching: find.byType(Scrollable),
+        ),
       );
       // Center the built switch in the list viewport; a lazily built row
       // can otherwise be underneath the modal's fixed heading.
@@ -137,6 +142,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Customize Home Screen'), findsOneWidget);
+    expect(find.text('Shift calendar'), findsOneWidget);
     expect(find.text('Career goal'), findsOneWidget);
     expect(find.text('Next best step'), findsOneWidget);
     expect(find.text('Needs attention'), findsOneWidget);
@@ -144,7 +150,10 @@ void main() {
     await tester.scrollUntilVisible(
       find.byKey(const Key('home_section_toggle_jobSearch')),
       250,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: find.descendant(
+        of: find.byType(ReorderableListView),
+        matching: find.byType(Scrollable),
+      ),
     );
     expect(find.text('Job search findings'), findsOneWidget);
 
