@@ -13,6 +13,11 @@ void main() {
         .map((item) => item.type)
         .toSet();
 
+    expect(HomeSectionPreferencesStore.defaults.where((item) => item.visible).map((item) => item.type).toList(), [
+      HomeSectionType.shiftCalendar, HomeSectionType.goal, HomeSectionType.nextStep,
+      HomeSectionType.dailyQuiz, HomeSectionType.fireDailyQuiz, HomeSectionType.hazmatDailyQuiz,
+      HomeSectionType.districtMappingAcademy, HomeSectionType.needsAttention, HomeSectionType.trainingIdeas,
+    ]);
     expect(
       visible,
       {
@@ -71,6 +76,40 @@ void main() {
     expect(await store.save(updated), isTrue);
     final reloaded = await store.load();
     expect(reloaded.map((item) => item.toJson()), updated.map((item) => item.toJson()));
+  });
+
+  test('only untouched previous default order migrates to compact default', () async {
+    const oldOrder = [
+      HomeSectionType.shiftCalendar, HomeSectionType.goal, HomeSectionType.nextStep,
+      HomeSectionType.needsAttention, HomeSectionType.careerSnapshot, HomeSectionType.jobSearch,
+      HomeSectionType.dailyQuiz, HomeSectionType.fireDailyQuiz, HomeSectionType.hazmatDailyQuiz,
+      HomeSectionType.districtMappingAcademy, HomeSectionType.trainingIdeas, HomeSectionType.department,
+    ];
+    final defaults = {for (final item in HomeSectionPreferencesStore.defaults) item.type: item};
+    final old = oldOrder.map((type) => defaults[type]!).toList();
+    final storage = _MemoryHomeLocalStore(old.map((item) => item.toJson()).toList());
+    final store = HomeSectionPreferencesStore(store: storage);
+    final expected = HomeSectionPreferencesStore.defaults.map((item) => item.toJson());
+    expect((await store.load()).map((item) => item.toJson()), expected);
+    const introducedShortcuts = {HomeSectionType.fireDailyQuiz,
+      HomeSectionType.hazmatDailyQuiz, HomeSectionType.districtMappingAcademy};
+    for (final includesShift in [true, false]) {
+      for (final includesShortcuts in [true, false]) {
+        final historical = old.where((item) =>
+          (includesShift || item.type != HomeSectionType.shiftCalendar) &&
+          (includesShortcuts || !introducedShortcuts.contains(item.type))).toList();
+        expect(await store.save(historical), isTrue);
+        expect((await store.load()).map((item) => item.toJson()), expected);
+      }
+    }
+
+    // Goal visibility and custom reordering are not overwritten.
+    final customized = old.map((item) => item.type == HomeSectionType.goal
+        ? item.copyWith(visible: false) : item).toList();
+    final separate = customized.removeAt(2);
+    customized.insert(5, separate);
+    expect(await store.save(customized), isTrue);
+    expect((await store.load()).map((item) => item.toJson()), customized.map((item) => item.toJson()));
   });
 
   testWidgets('four shortcuts have independent settings switches', (tester) async {
@@ -145,6 +184,10 @@ void main() {
     expect(find.text('Shift calendar'), findsOneWidget);
     expect(find.text('Career goal'), findsOneWidget);
     expect(find.text('Next best step'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Needs attention'), 220,
+      scrollable: find.descendant(of: find.byType(ReorderableListView), matching: find.byType(Scrollable)),
+    );
     expect(find.text('Needs attention'), findsOneWidget);
 
     await tester.scrollUntilVisible(

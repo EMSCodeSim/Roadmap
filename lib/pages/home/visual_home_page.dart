@@ -99,33 +99,33 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
     final currentCredentialCount = app.certifications.where((c) => c.status == CertificationStatus.current).length;
 
     final nextStepTitle = nextStep?.requirement.name ?? (roadmap == null ? 'Choose a goal when you are ready' : 'Your roadmap is caught up');
-    final nextStepSubtitle = nextStep == null ? 'Keep documenting the work that is shaping your career.' : 'Open the same requirement and skills checklist used in your Roadmap.';
+    void viewRoadmap() => context.go(
+      roadmap == null ? AppRoutes.goalSetup : AppRoutes.careerGoals,
+    );
+    void openNextStep() {
+      if (roadmap == null) {
+        context.go(AppRoutes.goalSetup);
+        return;
+      }
+      if (nextStep != null) {
+        AppRouter.openRequirement(context, nextStep.requirement, goalId: roadmap.goal.id);
+        return;
+      }
+      context.go(AppRoutes.careerGoals);
+    }
+
+    Widget careerCard({required bool goal, required bool next}) => _CareerPriorityCard(
+      key: ValueKey('home_career_${goal}_$next'),
+      showGoal: goal, showNext: next, goalTitle: app.selectedGoal?.title,
+      percent: roadmap?.percentComplete, completed: roadmap?.completedCount,
+      total: roadmap?.totalCount, nextTitle: nextStepTitle,
+      onViewRoadmap: viewRoadmap, onOpen: openNextStep,
+    );
 
     final sectionWidgets = <HomeSectionType, Widget>{
       HomeSectionType.shiftCalendar: HomeShiftCalendar(refreshRevision: _calendarRefreshRevision),
-      HomeSectionType.goal: _HomeGoalCard(
-        goalTitle: app.selectedGoal?.title,
-        percent: roadmap?.percentComplete,
-        completed: roadmap?.completedCount,
-        total: roadmap?.totalCount,
-        onViewRoadmap: () => context.go(roadmap == null ? AppRoutes.goalSetup : AppRoutes.careerGoals),
-      ),
-      HomeSectionType.nextStep: _NextBestStepCard(
-        title: nextStepTitle,
-        subtitle: nextStepSubtitle,
-        effortMinutes: null,
-        onOpen: () {
-          if (roadmap == null) {
-            context.go(AppRoutes.goalSetup);
-            return;
-          }
-          if (nextStep != null) {
-            AppRouter.openRequirement(context, nextStep.requirement, goalId: roadmap.goal.id);
-            return;
-          }
-          context.go(AppRoutes.careerGoals);
-        },
-      ),
+      HomeSectionType.goal: careerCard(goal: true, next: false),
+      HomeSectionType.nextStep: careerCard(goal: false, next: true),
       HomeSectionType.needsAttention: _NeedsAttentionCard(
         urgentCredentials: credentials.length,
         departmentActions: hasDepartment ? department.actionCount : 0,
@@ -142,13 +142,6 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
         primaryLabel: 'Open',
         onPrimary: () => context.push(AppRoutes.jobSearch),
       ),
-      for (final section in HomeSectionType.values)
-        if (section.trainingShortcutUri != null)
-          section: _HomeTrainingShortcut(
-            key: ValueKey('home_training_shortcut_${section.name}'),
-            section: section,
-            onOpen: () => _openExternal(section.trainingShortcutUri!),
-          ),
       HomeSectionType.trainingIdeas: _TrainingIdeasCard(
         onOpenEms: () => _openExternal(Uri.parse('https://emscodesim.com/roadmap/')),
         onOpenFire: () => _openExternal(Uri.parse('https://fireopssim.com/roadmap/')),
@@ -159,6 +152,33 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
         onOpen: () => context.go(AppRoutes.department),
       ),
     };
+
+    // Coalesce adjacent visible sections without overriding saved order.
+    final visible = _homeSections.where((item) =>
+      item.visible && (item.type != HomeSectionType.department || hasDepartment),
+    ).map((item) => item.type).toList();
+    final sections = <Widget>[];
+    var cursor = 0;
+    while (cursor < visible.length) {
+      final type = visible[cursor];
+      if (type == HomeSectionType.goal && cursor + 1 < visible.length &&
+          visible[cursor + 1] == HomeSectionType.nextStep) {
+        sections.add(careerCard(goal: true, next: true));
+        cursor += 2;
+      } else if (type.trainingShortcutUri != null) {
+        final shortcuts = <HomeSectionType>[];
+        while (cursor < visible.length && visible[cursor].trainingShortcutUri != null) {
+          shortcuts.add(visible[cursor++]);
+        }
+        sections.add(_DailyTrainingGrid(
+          key: ValueKey('home_training_group_${shortcuts.first.name}'),
+          sections: shortcuts, onOpen: _openExternal,
+        ));
+      } else {
+        sections.add(sectionWidgets[type] ?? const SizedBox.shrink());
+        cursor++;
+      }
+    }
 
     final greeting = _greetingFor(DateTime.now());
     final primaryRole = (app.profile.currentRoles.isEmpty ? 'Responder' : app.profile.currentRoles.first).trim();
@@ -180,33 +200,51 @@ class _VisualHomePageState extends State<VisualHomePage> with AutomaticKeepAlive
             SliverToBoxAdapter(
               child: SafeArea(
                 bottom: false,
-                child: CompactPageHeader(
-                  title: greeting,
-                  subtitle: primaryRole.isEmpty ? null : primaryRole,
-                  trailingPill: roadmapPill,
-                  actions: [
-                    IconButton(
-                      tooltip: 'Settings',
-                      onPressed: () async {
-                        await context.push(AppRoutes.settings);
-                        if (mounted) await _loadHomeSections();
-                      },
-                      icon: const Icon(Icons.settings_outlined),
-                    ),
-                  ],
-                ),
+                child: LayoutBuilder(builder: (context, constraints) {
+                  final stackPill = constraints.maxWidth < 340 ||
+                      MediaQuery.textScalerOf(context).scale(14) > 19;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      CompactPageHeader(
+                        title: greeting,
+                        subtitle: primaryRole.isEmpty ? null : primaryRole,
+                        trailingPill: stackPill ? null : roadmapPill,
+                        actions: [
+                          IconButton(
+                            tooltip: 'Settings',
+                            onPressed: () async {
+                              await context.push(AppRoutes.settings);
+                              if (mounted) await _loadHomeSections();
+                            },
+                            icon: const Icon(Icons.settings_outlined),
+                          ),
+                        ],
+                      ),
+                      if (stackPill)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                          child: roadmapPill,
+                        ),
+                    ],
+                  );
+                }),
               ),
             ),
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
-                  for (int i = 0; i < _homeSections.length; i++)
-                    if (_homeSections[i].visible && (_homeSections[i].type != HomeSectionType.department || hasDepartment)) ...[
-                      FadeSlideIn(delay: Duration(milliseconds: 30 * i), child: sectionWidgets[_homeSections[i].type] ?? const SizedBox.shrink()),
-                      const SizedBox(height: 14),
-                    ],
-                  const SizedBox(height: 34),
+                  for (int i = 0; i < sections.length; i++) ...[
+                    FadeSlideIn(
+                      key: ValueKey('home_section_${sections[i].key ?? sections[i].runtimeType}'),
+                      delay: Duration(milliseconds: 25 * i),
+                      child: sections[i],
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  // Allow content to scroll clear of the floating Quick Add.
+                  const SizedBox(height: 92),
                 ]),
               ),
             ),
@@ -249,13 +287,17 @@ class _HomeSectionFrame extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Row(
-            children: [
-              Expanded(child: Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900, letterSpacing: -0.1))),
-              if (trailing != null) DefaultTextStyle.merge(style: theme.textTheme.labelLarge?.copyWith(color: cs.primary, fontWeight: FontWeight.w800), child: trailing!),
-            ],
-          ),
+          padding: const EdgeInsets.only(bottom: 4),
+          child: LayoutBuilder(builder: (context, constraints) {
+            final heading = Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900, letterSpacing: -0.1));
+            final action = trailing == null ? null : DefaultTextStyle.merge(
+              style: theme.textTheme.labelLarge?.copyWith(color: cs.primary, fontWeight: FontWeight.w800), child: trailing!);
+            if (action == null) return heading;
+            if (MediaQuery.textScalerOf(context).scale(14) > 19) {
+              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [heading, action]);
+            }
+            return Row(children: [Expanded(child: heading), action]);
+          }),
         ),
         child,
       ],
@@ -263,151 +305,93 @@ class _HomeSectionFrame extends StatelessWidget {
   }
 }
 
-class _HomeGoalCard extends StatelessWidget {
+/// Combined compact panel, with standalone variants for independently reordered or hidden preferences.
+class _CareerPriorityCard extends StatelessWidget {
+  const _CareerPriorityCard({super.key, required this.showGoal, required this.showNext,
+    required this.goalTitle, required this.percent, required this.completed,
+    required this.total, required this.nextTitle, required this.onViewRoadmap,
+    required this.onOpen});
+
+  final bool showGoal, showNext;
   final String? goalTitle;
   final double? percent;
-  final int? completed;
-  final int? total;
-  final VoidCallback onViewRoadmap;
-
-  const _HomeGoalCard({required this.goalTitle, required this.percent, required this.completed, required this.total, required this.onViewRoadmap});
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final accent = Theme.of(context).brightness == Brightness.dark ? DarkModeColors.growthPurple : LightModeColors.growthPurple;
-    final effectivePercent = (percent ?? 0).toDouble().clamp(0.0, 1.0);
-    final progressLabel = (total ?? 0) <= 0 ? 'No requirements yet' : '${completed ?? 0} of ${total ?? 0} complete';
-
-    return _HomeSectionFrame(
-      title: 'Career goal',
-      trailing: TextButton(onPressed: onViewRoadmap, child: const Text('View Roadmap')),
-      child: Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    height: 44,
-                    width: 44,
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(AppRadius.lg),
-                      border: Border.all(color: cs.outline.withValues(alpha: AppCardTokens.subtleBorderAlpha)),
-                    ),
-                    alignment: Alignment.center,
-                    child: Icon(Icons.flag_outlined, color: accent),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(goalTitle ?? 'Choose your career destination', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900), maxLines: 4),
-                        const SizedBox(height: 6),
-                        Text(progressLabel, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w700)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: LinearProgressIndicator(
-                  value: total == null || total == 0 ? null : effectivePercent,
-                  minHeight: 10,
-                  backgroundColor: cs.surfaceContainerHighest.withValues(alpha: 0.55),
-                  valueColor: AlwaysStoppedAnimation<Color>(accent),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _NextBestStepCard extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final int? effortMinutes;
-  final VoidCallback onOpen;
-
-  const _NextBestStepCard({required this.title, required this.subtitle, required this.effortMinutes, required this.onOpen});
+  final int? completed, total;
+  final String nextTitle;
+  final VoidCallback onViewRoadmap, onOpen;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final accent = Theme.of(context).brightness == Brightness.dark ? DarkModeColors.trainingBlue : LightModeColors.trainingBlue;
-    final effortLabel = (effortMinutes ?? 0) > 0 ? '≈ $effortMinutes min' : null;
+    final dark = theme.brightness == Brightness.dark;
+    final purple = dark ? DarkModeColors.growthPurple : LightModeColors.growthPurple;
+    final blue = dark ? DarkModeColors.trainingBlue : LightModeColors.trainingBlue;
+    final effectivePercent = (percent ?? 0).toDouble().clamp(0.0, 1.0);
+    final hasRequirements = (total ?? 0) > 0;
+    final progressLabel = hasRequirements ? '${completed ?? 0} of ${total ?? 0} complete' : 'No requirements yet';
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 19;
+    Widget percentage() => Text('${(effectivePercent * 100).round()}%',
+      style: theme.textTheme.titleSmall?.copyWith(color: purple, fontWeight: FontWeight.w900));
 
+    Widget goal() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Container(height: 36, width: 36, alignment: Alignment.center,
+          decoration: BoxDecoration(color: purple.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(AppRadius.md)),
+          child: Icon(Icons.flag_outlined, color: purple, size: 22)),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(goalTitle ?? 'Choose your career destination',
+            style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
+          Text(progressLabel, style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w700)),
+          if (largeText && hasRequirements) percentage(),
+        ])),
+        if (hasRequirements && !largeText) ...[const SizedBox(width: 6), percentage()],
+      ]),
+      if (hasRequirements) ...[
+        const SizedBox(height: 6),
+        ClipRRect(borderRadius: BorderRadius.circular(999), child: LinearProgressIndicator(
+          value: effectivePercent,
+          minHeight: 7, semanticsLabel: 'Career goal progress, $progressLabel',
+          backgroundColor: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+          valueColor: AlwaysStoppedAnimation<Color>(purple),
+        )),
+      ],
+    ]);
+
+    Widget next() => LayoutBuilder(builder: (context, constraints) {
+      final stack = largeText || constraints.maxWidth < 250;
+      final button = FilledButton.icon(
+        key: const Key('home_next_step_start'), onPressed: onOpen,
+        icon: const Icon(Icons.play_arrow_rounded, size: 20), label: const Text('Start'),
+        style: FilledButton.styleFrom(minimumSize: const Size(76, AppTouchTargets.minButtonHeight),
+          backgroundColor: blue, foregroundColor: dark ? DarkModeColors.navy : Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 12)),
+      );
+      final text = Row(children: [
+        Icon(Icons.auto_awesome_outlined, color: blue, size: 23),
+        const SizedBox(width: 8),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (showGoal) Text('Next best step', style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w800, color: cs.onSurfaceVariant)),
+          Text(nextTitle, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900)),
+        ])),
+      ]);
+      return stack
+        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [text, const SizedBox(height: 8), button])
+        : Row(children: [Expanded(child: text), const SizedBox(width: 8), button]);
+    });
     return _HomeSectionFrame(
-      title: 'Next best step',
-      child: Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    height: 44,
-                    width: 44,
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(AppRadius.lg),
-                      border: Border.all(color: cs.outline.withValues(alpha: AppCardTokens.subtleBorderAlpha)),
-                    ),
-                    alignment: Alignment.center,
-                    child: Icon(Icons.auto_awesome_rounded, color: accent),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900), maxLines: 4),
-                        const SizedBox(height: 6),
-                        Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant, height: 1.25, fontWeight: FontWeight.w600), maxLines: 5),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  if (effortLabel != null) ...[
-                    HeaderPill(icon: Icons.schedule_rounded, label: effortLabel, color: accent),
-                    const SizedBox(width: 10),
-                  ],
-                  const Spacer(),
-                  SizedBox(
-                    height: AppTouchTargets.minButtonHeight,
-                    child: FilledButton.icon(
-                      onPressed: onOpen,
-                      icon: Icon(Icons.play_arrow_rounded, color: cs.onPrimary),
-                      label: Text('Open', style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w900, color: cs.onPrimary)),
-                      style: FilledButton.styleFrom(backgroundColor: accent),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
+      title: showGoal ? 'Career goal' : 'Next best step',
+      trailing: showGoal ? TextButton(onPressed: onViewRoadmap, style: TextButton.styleFrom(minimumSize: const Size(44, 44), padding: const EdgeInsets.symmetric(horizontal: 8)), child: const Text('View Roadmap')) : null,
+      child: Card(margin: EdgeInsets.zero, child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (showGoal) goal(),
+          if (showGoal && showNext) ...[
+            const SizedBox(height: 6), Divider(color: cs.outline.withValues(alpha: 0.32)), const SizedBox(height: 5),
+          ],
+          if (showNext) next(),
+        ]),
+      )),
     );
   }
 }
@@ -438,55 +422,46 @@ class _NeedsAttentionCard extends StatelessWidget {
 
     Widget row({required IconData icon, required String label, required int count, required VoidCallback onTap, Color? color}) {
       final c = color ?? cs.primary;
-      return AppCardTile(
-        icon: icon,
-        iconColor: c,
-        iconBackground: c.withValues(alpha: 0.12),
-        title: label,
-        subtitle: count == 0 ? 'None' : '$count item${count == 1 ? '' : 's'}',
-        trailing: TextButton(onPressed: onTap, child: const Text('Review')),
+      return ListTile(
+        leading: Icon(icon, color: c),
+        title: Text(label),
+        subtitle: Text(count == 0 ? 'None' : '$count item${count == 1 ? '' : 's'}'),
+        trailing: const Icon(Icons.chevron_right_rounded),
         onTap: onTap,
       );
     }
 
-    return _HomeSectionFrame(
-      title: 'Needs attention',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Card(
-            margin: EdgeInsets.zero,
-            color: total == 0 ? cs.surface : attentionColor.withValues(alpha: 0.07),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-              child: Row(
-                children: [
-                  Icon(total == 0 ? Icons.check_circle_outline_rounded : Icons.notification_important_outlined, color: total == 0 ? FireOpsSemanticColors.green : attentionColor),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text(total == 0 ? "You're caught up" : '$total item${total == 1 ? '' : 's'} need a next step', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900))),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          row(icon: Icons.verified_outlined, label: 'Credentials', count: urgentCredentials, onTap: onReviewCredentials, color: urgentCredentials > 0 ? cs.error : FireOpsSemanticColors.green),
-          if (onOpenDepartment != null) ...[
-            const SizedBox(height: 10),
-            AppCardTile(
-              icon: Icons.apartment_rounded,
-              title: 'Department',
-              subtitle: departmentActions == 0
-                  ? (departmentUnread == 0 ? 'No actions waiting' : '$departmentUnread unread update${departmentUnread == 1 ? '' : 's'}')
-                  : '$departmentActions action${departmentActions == 1 ? '' : 's'} waiting',
-              trailing: departmentUnread > 0
-                  ? const Row(mainAxisSize: MainAxisSize.min, children: [UnreadPulseIndicator(), SizedBox(width: 8), Icon(Icons.chevron_right_rounded)])
-                  : null,
-              onTap: onOpenDepartment,
-            ),
-          ],
+    final summaries = <String>[
+      if (urgentCredentials > 0) '$urgentCredentials credential${urgentCredentials == 1 ? '' : 's'} need review',
+      if (onOpenDepartment != null && departmentActions > 0) '$departmentActions department action${departmentActions == 1 ? '' : 's'}',
+      if (onOpenDepartment != null && departmentUnread > 0) '$departmentUnread unread update${departmentUnread == 1 ? '' : 's'}',
+    ];
+    final attention = total > 0 || summaries.isNotEmpty;
+    return Card(margin: EdgeInsets.zero, child: ExpansionTile(
+      key: const PageStorageKey('home_needs_attention'),
+      tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+      childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      shape: const Border(), collapsedShape: const Border(),
+      leading: Icon(attention ? Icons.warning_amber_rounded : Icons.check_circle_outline_rounded,
+        color: attention ? attentionColor : FireOpsSemanticColors.green),
+      title: Text('Needs attention', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
+      subtitle: Text(summaries.isEmpty ? "You're caught up" : summaries.join(' · '),
+        style: theme.textTheme.bodySmall?.copyWith(color: attention ? attentionColor : cs.onSurfaceVariant, fontWeight: FontWeight.w700)),
+      children: [
+        row(icon: Icons.verified_outlined, label: 'Credentials', count: urgentCredentials,
+          onTap: onReviewCredentials, color: urgentCredentials > 0 ? cs.error : FireOpsSemanticColors.green),
+        if (onOpenDepartment != null) ...[
+          const SizedBox(height: 8),
+          AppCardTile(icon: Icons.apartment_rounded, title: 'Department',
+            subtitle: departmentActions == 0
+              ? (departmentUnread == 0 ? 'No actions waiting' : '$departmentUnread unread update${departmentUnread == 1 ? '' : 's'}')
+              : '$departmentActions action${departmentActions == 1 ? '' : 's'} waiting',
+            trailing: departmentUnread > 0
+              ? const Row(mainAxisSize: MainAxisSize.min, children: [UnreadPulseIndicator(), SizedBox(width: 8), Icon(Icons.chevron_right_rounded)]) : null,
+            onTap: onOpenDepartment),
         ],
-      ),
-    );
+      ],
+    ));
   }
 }
 
@@ -607,129 +582,106 @@ class _SimpleHomeCard extends StatelessWidget {
   }
 }
 
-/// Compact, single-tap training links; each is independently customizable.
-class _HomeTrainingShortcut extends StatelessWidget {
-  const _HomeTrainingShortcut({
-    super.key,
-    required this.section,
-    required this.onOpen,
-  });
+/// Adjacent shortcut preferences form a grid; individually reordered items remain in their chosen position.
+class _DailyTrainingGrid extends StatelessWidget {
+  const _DailyTrainingGrid({super.key, required this.sections, required this.onOpen});
+  final List<HomeSectionType> sections;
+  final Future<void> Function(Uri) onOpen;
 
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 19;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(child: Text('Daily training', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900))),
+        if (!largeText) Text('Quick picks', style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w800)),
+      ]),
+      const SizedBox(height: 8),
+      LayoutBuilder(builder: (context, constraints) {
+        final columns = sections.length == 1 || constraints.maxWidth < 280 || largeText ? 1 : 2;
+        final tileWidth = (constraints.maxWidth - 8 * (columns - 1)) / columns;
+        return Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final section in sections)
+            SizedBox(width: tileWidth, child: _HomeTrainingShortcut(
+              key: ValueKey('home_training_shortcut_${section.name}'),
+              section: section, onOpen: () => onOpen(section.trainingShortcutUri!),
+            )),
+        ]);
+      }),
+    ]);
+  }
+}
+
+class _HomeTrainingShortcut extends StatelessWidget {
+  const _HomeTrainingShortcut({super.key, required this.section, required this.onOpen});
   final HomeSectionType section;
   final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Card(
-      margin: EdgeInsets.zero,
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        leading: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: cs.secondary.withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(AppRadius.lg),
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final (title, subtitle, accent) = switch (section) {
+      HomeSectionType.dailyQuiz => ('EMS Quiz', 'Daily knowledge', dark ? DarkModeColors.actionBlue : LightModeColors.actionBlue),
+      HomeSectionType.fireDailyQuiz => ('Fire Quiz', 'Daily practice', dark ? DarkModeColors.opsRed : LightModeColors.opsRed),
+      HomeSectionType.hazmatDailyQuiz => ('HazMat Quiz', 'Awareness & Ops', dark ? DarkModeColors.drivingAmber : LightModeColors.milestonesGold),
+      HomeSectionType.districtMappingAcademy => ('District Mapping', 'Street & route drills', dark ? DarkModeColors.skillsTeal : LightModeColors.skillsTeal),
+      _ => (section.label, section.description, cs.secondary),
+    };
+    final surface = Color.alphaBlend(accent.withValues(alpha: dark ? 0.16 : 0.09), cs.surface);
+    return Semantics(label: section.label, hint: section.description, button: true, onTap: onOpen,
+      child: ExcludeSemantics(child: Card(
+        margin: EdgeInsets.zero, color: surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.lg),
+          side: BorderSide(color: accent.withValues(alpha: dark ? 0.55 : 0.22))),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(onTap: onOpen, child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 78, minWidth: 44),
+          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [Icon(section.icon, color: accent, size: 23), const Spacer(),
+                Icon(Icons.open_in_new_rounded, color: accent, size: 16)]),
+              const SizedBox(height: 3),
+              Text(title, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900)),
+              Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+            ]),
           ),
-          alignment: Alignment.center,
-          child: Icon(section.icon, color: cs.secondary),
-        ),
-        title: Text(
-          section.label,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        subtitle: Text(section.description),
-        trailing: const Icon(Icons.open_in_new_rounded),
-        onTap: onOpen,
-      ),
+        )),
+      )),
     );
   }
 }
 
 class _TrainingIdeasCard extends StatelessWidget {
-  final VoidCallback onOpenFire;
-  final VoidCallback onOpenEms;
-
   const _TrainingIdeasCard({required this.onOpenFire, required this.onOpenEms});
-
+  final VoidCallback onOpenFire, onOpenEms;
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final fire = Theme.of(context).brightness == Brightness.dark ? DarkModeColors.opsRed : LightModeColors.opsRed;
-    final ems = Theme.of(context).brightness == Brightness.dark ? DarkModeColors.skillsTeal : LightModeColors.skillsTeal;
-
-    Widget suggestion({required IconData icon, required Color color, required String source, required String title, required String subtitle, required VoidCallback onOpen}) {
-      return Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                height: 42,
-                width: 42,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(AppRadius.lg),
-                  border: Border.all(color: cs.outline.withValues(alpha: AppCardTokens.subtleBorderAlpha)),
-                ),
-                alignment: Alignment.center,
-                child: Icon(icon, color: color),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(source, style: Theme.of(context).textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w900, color: cs.onSurfaceVariant)),
-                    const SizedBox(height: 4),
-                    Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900)),
-                    const SizedBox(height: 4),
-                    Text(subtitle, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant, height: 1.25)),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        SizedBox(height: 44, child: FilledButton.tonalIcon(onPressed: onOpen, icon: const Icon(Icons.open_in_new_rounded), label: const Text('Open Resource'))),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return _HomeSectionFrame(
-      title: 'Training ideas',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          suggestion(
-            icon: Icons.local_fire_department_outlined,
-            color: fire,
-            source: 'FireOpsSim',
-            title: 'Drill library',
-            subtitle: 'Quick scenarios you can run with a crew or solo.',
-            onOpen: onOpenFire,
-          ),
-          const SizedBox(height: 10),
-          suggestion(
-            icon: Icons.medical_services_outlined,
-            color: ems,
-            source: 'EMSCodeSim',
-            title: 'Training library',
-            subtitle: 'Targeted practice for EMT and paramedic concepts.',
-            onOpen: onOpenEms,
-          ),
-        ],
-      ),
-    );
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    return Card(margin: EdgeInsets.zero, child: ExpansionTile(
+      key: const PageStorageKey('home_training_ideas'),
+      tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+      childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      shape: const Border(), collapsedShape: const Border(),
+      leading: Icon(Icons.auto_awesome_outlined, color: cs.secondary),
+      title: Text('Training ideas', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
+      subtitle: Text('Free fire & EMS resources', style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+      children: [
+        ListTile(key: const Key('home_training_ideas_fire'), leading: Icon(Icons.local_fire_department_outlined, color: dark ? DarkModeColors.opsRed : LightModeColors.opsRed),
+          title: const Text('FireOpsSim · Drill library'),
+          subtitle: const Text('Quick scenarios you can run with a crew or solo.'),
+          trailing: const Icon(Icons.open_in_new_rounded), onTap: onOpenFire),
+        ListTile(key: const Key('home_training_ideas_ems'), leading: Icon(Icons.medical_services_outlined, color: dark ? DarkModeColors.skillsTeal : LightModeColors.skillsTeal),
+          title: const Text('EMSCodeSim · Training library'),
+          subtitle: const Text('Targeted practice for EMT and paramedic concepts.'),
+          trailing: const Icon(Icons.open_in_new_rounded), onTap: onOpenEms),
+      ],
+    ));
   }
 }
 

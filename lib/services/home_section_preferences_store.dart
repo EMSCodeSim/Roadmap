@@ -14,6 +14,10 @@ class HomeSectionPreferencesStore {
     HomeSectionPreference(type: HomeSectionType.shiftCalendar, visible: true),
     HomeSectionPreference(type: HomeSectionType.goal, visible: true),
     HomeSectionPreference(type: HomeSectionType.nextStep, visible: true),
+    HomeSectionPreference(type: HomeSectionType.dailyQuiz, visible: true),
+    HomeSectionPreference(type: HomeSectionType.fireDailyQuiz, visible: true),
+    HomeSectionPreference(type: HomeSectionType.hazmatDailyQuiz, visible: true),
+    HomeSectionPreference(type: HomeSectionType.districtMappingAcademy, visible: true),
     HomeSectionPreference(
       type: HomeSectionType.needsAttention,
       visible: true,
@@ -23,13 +27,54 @@ class HomeSectionPreferencesStore {
       visible: false,
     ),
     HomeSectionPreference(type: HomeSectionType.jobSearch, visible: false),
-    HomeSectionPreference(type: HomeSectionType.dailyQuiz, visible: true),
-    HomeSectionPreference(type: HomeSectionType.fireDailyQuiz, visible: true),
-    HomeSectionPreference(type: HomeSectionType.hazmatDailyQuiz, visible: true),
-    HomeSectionPreference(type: HomeSectionType.districtMappingAcademy, visible: true),
     HomeSectionPreference(type: HomeSectionType.trainingIdeas, visible: true),
     HomeSectionPreference(type: HomeSectionType.department, visible: false),
   ];
+
+  // Only migrate untouched prior defaults. Custom visibility or order is preserved.
+  static const _previousDefaultOrder = [
+    HomeSectionType.shiftCalendar,
+    HomeSectionType.goal,
+    HomeSectionType.nextStep,
+    HomeSectionType.needsAttention,
+    HomeSectionType.careerSnapshot,
+    HomeSectionType.jobSearch,
+    HomeSectionType.dailyQuiz,
+    HomeSectionType.fireDailyQuiz,
+    HomeSectionType.hazmatDailyQuiz,
+    HomeSectionType.districtMappingAcademy,
+    HomeSectionType.trainingIdeas,
+    HomeSectionType.department,
+  ];
+
+  static bool _wasUntouchedDefault(List<HomeSectionPreference> items) {
+    final visibility = {for (final item in defaults) item.type: item.visible};
+    // Exact untouched historical defaults before either shift calendar (#230)
+    // or the additional shortcuts (#231) are safe to migrate too.
+    const additions = {
+      HomeSectionType.fireDailyQuiz,
+      HomeSectionType.hazmatDailyQuiz,
+      HomeSectionType.districtMappingAcademy,
+    };
+    for (final includesShift in [true, false]) {
+      for (final includesShortcuts in [true, false]) {
+        final order = _previousDefaultOrder.where((type) =>
+          (includesShift || type != HomeSectionType.shiftCalendar) &&
+          (includesShortcuts || !additions.contains(type)),
+        ).toList();
+        if (items.length != order.length) continue;
+        var matches = true;
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].type != order[i] || items[i].visible != visibility[items[i].type]) {
+            matches = false;
+            break;
+          }
+        }
+        if (matches) return true;
+      }
+    }
+    return false;
+  }
 
   Future<List<HomeSectionPreference>> load() async {
     try {
@@ -44,6 +89,7 @@ class HomeSectionPreferencesStore {
           parsed.add(preference);
         }
       }
+      if (_wasUntouchedDefault(parsed)) return List<HomeSectionPreference>.from(defaults);
       for (final fallback in defaults) {
         if (!seen.add(fallback.type)) continue;
         if (fallback.type == HomeSectionType.shiftCalendar) {
