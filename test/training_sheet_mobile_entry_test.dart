@@ -16,15 +16,16 @@ class _InstructorMode extends AppModeController {
 }
 
 class _TrainingApi extends ResponderRoadmapApi {
-  _TrainingApi({this.failTemplates = false});
+  _TrainingApi({this.failTemplates = false, this.role = 'INSTRUCTOR'});
+  final String role;
   final bool failTemplates;
   int templateReads = 0;
 
   @override
-  Future<ResponderRoadmapSession> currentSession() async => const ResponderRoadmapSession(
+  Future<ResponderRoadmapSession> currentSession() async => ResponderRoadmapSession(
     userId: 'instructor-a', email: 'example@example.invalid', name: 'Instructor',
     departmentId: 'department-a', departmentName: 'Example department', membershipId: 'instructor-membership',
-    role: 'INSTRUCTOR', rank: null,
+    role: role, rank: null,
   );
 
   @override
@@ -176,6 +177,39 @@ void main() {
     expect(find.text('Practice student'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final role in ['COMPANY_OFFICER', 'EVALUATOR']) {
+    testWidgets('$role does not see training leadership actions', (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({});
+      final api = _TrainingApi(role: role);
+      final mode = AppModeController();
+      await mode.setDepartmentLink(DepartmentLink.fromSession(await api.currentSession()));
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(ChangeNotifierProvider<AppModeController>.value(
+        value: mode,
+        child: MaterialApp(home: DepartmentClassDetailPage(classId: 'class-a', api: api, showRosterOnOpen: true)),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Continue to skills & evaluations'), findsNothing);
+      expect(find.text('Review & instructor approval'), findsNothing);
+      if (role == 'COMPANY_OFFICER') {
+        expect(find.text('Read-only Training Sheet'), findsOneWidget);
+        expect(find.text('Open skills & evaluations'), findsNothing);
+      } else {
+        expect(find.text('Assigned proctor evaluations'), findsOneWidget);
+        await tester.tap(find.text('Open skills & evaluations'));
+        await tester.pumpAndSettle();
+        expect(find.text('Grade individual students'), findsOneWidget);
+        expect(find.text('Add or change evaluation setup'), findsNothing);
+        expect(find.text('Continue to review'), findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final failTemplates in [false, true]) {
     testWidgets(

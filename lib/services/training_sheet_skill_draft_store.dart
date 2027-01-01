@@ -37,7 +37,7 @@ class TrainingSheetSkillDraft {
       );
 
   bool appliesTo(DepartmentClassDetail detail) =>
-      detail.status != 'COMPLETE' &&
+      !const {'COMPLETE', 'CANCELLED'}.contains(detail.status) &&
       detail.roster.any((member) =>
           member.id == enrollmentId && member.attendance == 'PRESENT') &&
       detail.sections.expand((section) => section.skills)

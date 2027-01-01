@@ -654,6 +654,17 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
   bool _draftSaveFailed = false;
   bool _draftsLoaded = false;
   bool _draftLoading = false;
+  bool get _canManage {
+    final mode = context.read<AppModeController>();
+    return mode.isInstructor || mode.isAdmin;
+  }
+  bool get _canProctor => _canManage || context.read<AppModeController>().isEvaluator;
+  bool get _canManageRoster {
+    final mode = context.read<AppModeController>();
+    final userId = mode.departmentLink?.userId;
+    return _canManage || (mode.isEvaluator && userId != null &&
+        (_detail?.proctorUserIds.contains(userId) ?? false));
+  }
 
   List<TrainingSheetSkillDraft> get _skillDrafts => [
     for (final member in _draftSkillResults.entries)
@@ -682,14 +693,15 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
   }
 
   Future<void> _loadSkillDrafts(DepartmentClassDetail detail, AppModeController? mode, String? scope) async {
-    if (_draftsLoaded || _draftLoading || detail.status == 'COMPLETE' || scope == null) return;
+    if (_draftsLoaded || _draftLoading || const {'COMPLETE', 'CANCELLED'}.contains(detail.status) || scope == null) return;
     _draftLoading = true;
     try {
       final session = await _api.currentSession();
       final link = mode?.departmentLink;
       if (!mounted || link == null || session.departmentId != link.departmentId ||
           session.userId != link.userId || scope != TrainingSheetResumeStore.scopeFor(link) ||
-          !const {'INSTRUCTOR', 'TRAINING_OFFICER', 'DEPARTMENT_ADMINISTRATOR'}.contains(session.role)) return;
+          session.role != link.role ||
+          !const {'EVALUATOR', 'INSTRUCTOR', 'TRAINING_OFFICER', 'DEPARTMENT_ADMINISTRATOR'}.contains(session.role)) return;
       final key = TrainingSheetSkillDraftStore.key(link.departmentId, link.userId, detail.id);
       final drafts = await _draftStore.load(key);
       if (!mounted || mode?.departmentLink == null ||
@@ -1248,7 +1260,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
   }
 
   Future<void> _reviewAndFinish() async {
-    if (_detail == null || _busy) return;
+    if (_detail == null || _busy || !_canManage) return;
     if (_skillDrafts.isNotEmpty) {
       _showChecklistMessage('Submit or discard unfinished skill selections before reviewing the sheet.');
       return;
@@ -2059,7 +2071,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
 
   Future<void> _closeAndApproveTraining() async {
     final detail = _detail;
-    if (detail == null || _busy || detail.instructorApprovedAt != null) return;
+    if (detail == null || _busy || !_canManage || detail.instructorApprovedAt != null) return;
     if (_skillDrafts.isNotEmpty) {
       _showChecklistMessage('Submit or discard unfinished skill selections before approval.');
       return;
@@ -2718,7 +2730,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
   }
 
   Future<void> _stageSkill(DepartmentClassStudent member, DepartmentClassSkill skill, String result) async {
-    if (_busy || _detail?.status == 'COMPLETE' || member.attendance != 'PRESENT') return;
+    if (_busy || !_canProctor || _detail?.status == 'COMPLETE' || member.attendance != 'PRESENT') return;
     var notes = '';
     if (result == 'FAIL' || result == 'NEEDS_REMEDIATION') {
       final entered = await _correctionNotes(result == 'FAIL' ? 'Record failed skill' : 'Remediation required');
@@ -2739,7 +2751,12 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
   Future<void> _submitSkillDrafts(DepartmentClassStudent member) async {
     final detail = _detail;
     final pending = Map<String, String>.from(_draftSkillResults[member.id] ?? {});
-    if (detail == null || _busy || pending.isEmpty || detail.status == 'COMPLETE') return;
+    if (detail == null || _busy || !_canProctor || pending.isEmpty || detail.status == 'COMPLETE') return;
+    final link = context.read<AppModeController>().departmentLink;
+    if (_draftKey != null && (link == null || _draftKey != TrainingSheetSkillDraftStore.key(link.departmentId, link.userId, detail.id))) {
+      _showChecklistMessage('Your department session changed. Reopen the Training Sheet before submitting.');
+      return;
+    }
     if (member.attendance != 'PRESENT') {
       setState(() => _error = 'Confirm this member as present before submitting skill results.');
       return;
@@ -2817,7 +2834,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
 
   Future<void> _openAttendanceStep() async {
     final detail = _detail;
-    if (detail == null) return;
+    if (detail == null || !_canManageRoster) return;
 
     final selectedIds = <String>{};
     var saving = false;
@@ -2918,7 +2935,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      FilledButton.tonalIcon(
+                      if (_canManage) FilledButton.tonalIcon(
                         onPressed: saving || current.status == 'COMPLETE'
                             ? null
                             : () async {
@@ -2930,7 +2947,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
                         icon: const Icon(Icons.person_add_alt_1_rounded),
                         label: const Text('Add students'),
                       ),
-                      OutlinedButton.icon(
+                      if (_canManage) OutlinedButton.icon(
                         onPressed: saving ? null : () async {
                           await _showQr();
                           if (sheetContext.mounted) {
@@ -3177,7 +3194,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
     if (finished == true && mounted && _detail?.status != 'COMPLETE') {
       if (_detail!.roster.any((member) => member.attendance == 'PRESENT')) {
         await _openSkillsStep();
-      } else {
+      } else if (_canManage) {
         await _openReviewApprovalStep();
       }
     }
@@ -3185,7 +3202,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
 
   Future<void> _openSkillsStep() async {
     final detail = _detail;
-    if (detail == null) return;
+    if (detail == null || !_canProctor) return;
     if (detail.status == 'COMPLETE') {
       if (mounted) setState(() => _showAdditionalDetails = true);
       await _focusRoster();
@@ -3193,7 +3210,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
     }
     if (!detail.roster.any((member) => member.attendance == 'PRESENT')) {
       _showChecklistMessage('Confirm at least one student as present before grading skills.');
-      await _openAttendanceStep();
+      if (_canManageRoster) await _openAttendanceStep();
       return;
     }
     await _showSkillsEvaluationWorkspace();
@@ -3201,7 +3218,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
 
   Future<void> _chooseEvaluationSetup() async {
     final detail = _detail;
-    if (detail == null || _busy) return;
+    if (detail == null || _busy || !_canManage) return;
     setState(() { _busy = true; _error = null; });
     try {
       final results = await Future.wait<dynamic>([
@@ -3358,7 +3375,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
           final detail = _detail!;
           final skills = detail.sections.expand((section) => section.skills).toList();
           final present = detail.roster.where((member) => member.attendance == 'PRESENT').toList();
-          final hasGrades = detail.gradingConfig.isNotEmpty || detail.customFields.isNotEmpty;
+          final hasGrades = _canManageRoster && (detail.gradingConfig.isNotEmpty || detail.customFields.isNotEmpty);
           return DraggableScrollableSheet(
             expand: false,
             initialChildSize: .88,
@@ -3373,7 +3390,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
                 ]),
                 Text('${present.length} present student${present.length == 1 ? '' : 's'}'),
                 const SizedBox(height: 16),
-                OutlinedButton.icon(
+                if (_canManage) OutlinedButton.icon(
                   onPressed: _busy ? null : () async {
                     await _chooseEvaluationSetup();
                     if (mounted) updateSheet(() {});
@@ -3488,8 +3505,8 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
                 ],
                 const SizedBox(height: 24),
                 FilledButton(
-                  onPressed: () => Navigator.pop(sheetContext, true),
-                  child: const Text('Continue to review'),
+                  onPressed: () => Navigator.pop(sheetContext, _canManage),
+                  child: Text(_canManage ? 'Continue to review' : 'Done'),
                 ),
               ],
             ),
@@ -3497,11 +3514,11 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
         },
       ),
     );
-    if (finished == true && mounted) await _openReviewApprovalStep();
+    if (finished == true && mounted && _canManage) await _openReviewApprovalStep();
   }
 
   Future<void> _openReviewApprovalStep() async {
-    if (_busy || _openingReviewApproval) return;
+    if (_busy || _openingReviewApproval || !_canManage) return;
     setState(() => _openingReviewApproval = true);
     try {
       // Refresh the server state before choosing between review and approval.
@@ -3679,6 +3696,24 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
     final detail = _detail; final student = _student;
     final mode = context.watch<AppModeController>();
     final canRecordRmsEntry = mode.isAdmin;
+    final canManage = mode.isInstructor || mode.isAdmin;
+    final canProctor = canManage || mode.isEvaluator;
+    final fullProctor = canManage || (mode.isEvaluator &&
+        mode.departmentLink != null && (detail?.proctorUserIds.contains(mode.departmentLink!.userId) ?? false));
+    if (detail != null && (!canProctor || detail.status == 'CANCELLED')) {
+      return Scaffold(
+        appBar: AppBar(title: Text(detail.title)),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          TrainingSheetHeaderCard(detail: detail),
+          const ListTile(leading: Icon(Icons.lock_outline), title: Text('Read-only Training Sheet'),
+            subtitle: Text('Only authorized training staff can change or approve this sheet.')),
+          for (final member in detail.roster) Card(child: ListTile(
+            title: Text(member.name),
+            subtitle: Text('${member.attendance.replaceAll('_', ' ')} · ${_displayResult(detail, member).replaceAll('_', ' ')}'),
+          )),
+        ]),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text(detail?.title ?? 'Training Sheet'),
@@ -3700,7 +3735,18 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
       controller: _detailScrollController,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
       children: [
-      _closeoutChecklist(detail, canRecordRmsEntry: canRecordRmsEntry),
+      if (canManage) _closeoutChecklist(detail, canRecordRmsEntry: canRecordRmsEntry)
+      else Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Assigned proctor evaluations', style: TextStyle(fontWeight: FontWeight.w800)),
+          const Text('Only approved, assigned proctors can submit results. Training leadership manages setup and final approval.'),
+          if (detail.status != 'COMPLETE') ...[
+            FilledButton.icon(onPressed: _busy ? null : _openSkillsStep, icon: const Icon(Icons.fact_check_outlined), label: const Text('Open skills & evaluations')),
+            if (fullProctor) OutlinedButton.icon(onPressed: _busy ? null : _openAttendanceStep, icon: const Icon(Icons.people_alt_outlined), label: const Text('Roster & attendance')),
+          ],
+        ],
+      ))),
       if (_skillDrafts.isNotEmpty || _draftSaveFailed)
         Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -3724,7 +3770,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
       const SizedBox(height: 10),
       TrainingSheetHeaderCard(detail: detail),
       const SizedBox(height: 10),
-      TrainingSheetTimeHoursCard(detail: detail, onEditTimes: _busy ? () {} : () async { await _editTrainingDocumentation(); }),
+      if (canManage) TrainingSheetTimeHoursCard(detail: detail, onEditTimes: _busy ? () {} : () async { await _editTrainingDocumentation(); }),
       const SizedBox(height: 10),
       Consumer<DepartmentInboxController>(builder:(context,sync,_) {
         final waiting=sync.syncState==DepartmentSyncState.waitingToUpload;
@@ -3738,7 +3784,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
         ])));
       }),
 
-      if (_showAdditionalDetails) Builder(builder: (context) {
+      if (canManage && _showAdditionalDetails) Builder(builder: (context) {
         final statusTone = detail.status == 'COMPLETE'
             ? (detail.instructorApprovedAt != null ? FireOpsSemanticColors.green : FireOpsSemanticColors.amber)
             : (detail.roster.isEmpty ? FireOpsSemanticColors.amber : FireOpsSemanticColors.blue);
@@ -3860,7 +3906,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
       ))),
       const SizedBox(height: 10),
       // Keep secondary class tools accessible without competing with Next step.
-      if (detail.status != 'COMPLETE')
+      if (canManage && detail.status != 'COMPLETE')
         ExpansionTile(
           title: const Text('More class actions'),
           initiallyExpanded: false,
@@ -3909,7 +3955,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
           spacing: 8,
           runSpacing: 8,
           children: [
-            if (detail.rmsStatus == 'NOT_READY')
+            if (canManage && detail.rmsStatus == 'NOT_READY')
               FilledButton.icon(
                 onPressed: _busy ? null : _approveTrainingSheet,
                 icon: const Icon(Icons.approval_outlined),
@@ -3926,7 +3972,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
                 avatar: Icon(Icons.forward_to_inbox_outlined, size: 18),
                 label: Text('Sent to RMS Actions Needed'),
               ),
-            OutlinedButton.icon(
+            if (canManage) OutlinedButton.icon(
               onPressed: _busy ? null : _repeatTraining,
               icon: const Icon(Icons.replay_rounded),
               label: const Text('Repeat Training'),
@@ -3966,7 +4012,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
           const Text('Confirm attendance and filter the roster to find members who still need attention.'),
           const SizedBox(height: 10),
           const Text('Attendance tools. Skills and grading are available from the guided closeout list above.'),
-          if (!_showGrading && detail.status != 'COMPLETE' &&
+          if (fullProctor && !_showGrading && detail.status != 'COMPLETE' &&
               detail.roster.any((m) => m.attendance == 'REGISTERED'))
             OutlinedButton.icon(
               onPressed: _busy ? null : _confirmRosterAttendance,
@@ -3998,7 +4044,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
         Text('${detail.roster.where((item) => _studentComplete(detail, item)).length}/${detail.roster.length} ready', style: Theme.of(context).textTheme.labelLarge),
       ]),
       const SizedBox(height: 8),
-      if (detail.status != 'COMPLETE' && detail.roster.isNotEmpty)
+      if (fullProctor && detail.status != 'COMPLETE' && detail.roster.isNotEmpty)
         Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
           OutlinedButton.icon(
             onPressed: _busy ? null : () => setState(() {
@@ -4134,7 +4180,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
             ]),
           ),
         ),
-        if (_showGrading && (detail.customFields.isNotEmpty || detail.gradingConfig.isNotEmpty)) ...[
+        if (fullProctor && _showGrading && (detail.customFields.isNotEmpty || detail.gradingConfig.isNotEmpty)) ...[
           const SizedBox(height: 10),
           OutlinedButton.icon(
             onPressed: _busy || detail.status == 'COMPLETE' ? null : () => _editCustomResults(detail, student),
@@ -4142,7 +4188,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
             label: Text(detail.gradingConfig.isNotEmpty && detail.customFields.isEmpty ? 'Record required scores' : 'Template-specific student results'),
           ),
         ],
-        if (!_showGrading) ...[
+        if (!_showGrading && fullProctor) ...[
         const SizedBox(height: 10),
         if (detail.status != 'COMPLETE')
           Wrap(spacing: 6, runSpacing: 6, children: [
@@ -4172,7 +4218,7 @@ class _DepartmentClassDetailPageState extends State<DepartmentClassDetailPage> {
             if (skill.description.isNotEmpty) Text(skill.description), if (recorded != null) Padding(padding: const EdgeInsets.only(top: 5), child: Text('${recorded.evaluatorName}${recorded.notes.isEmpty ? '' : ' · ${recorded.notes}'}', style: Theme.of(context).textTheme.bodySmall)),
             const SizedBox(height: 8),
             Wrap(spacing: 7, runSpacing: 7, children: [
-              for (final choice in const ['PASS', 'FAIL', 'NEEDS_REMEDIATION', 'NOT_APPLICABLE'])
+              for (final choice in const ['PASS', 'FAIL', 'NEEDS_REMEDIATION'])
                 ChoiceChip(
                   label: Text(choice == 'NEEDS_REMEDIATION' ? 'Remediation' : choice == 'NOT_APPLICABLE' ? 'N/A' : choice == 'PASS' ? 'Pass' : 'Fail'),
                   selected: _draftSkillResults[student.id]?[skill.id] == choice,
