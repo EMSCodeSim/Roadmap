@@ -672,11 +672,11 @@ class _TrainingIdeasCard extends StatelessWidget {
       title: Text('Training ideas', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
       subtitle: Text('Free fire & EMS resources', style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
       children: [
-        ListTile(leading: Icon(Icons.local_fire_department_outlined, color: dark ? DarkModeColors.opsRed : LightModeColors.opsRed),
+        ListTile(key: const Key('home_training_ideas_fire'), leading: Icon(Icons.local_fire_department_outlined, color: dark ? DarkModeColors.opsRed : LightModeColors.opsRed),
           title: const Text('FireOpsSim · Drill library'),
           subtitle: const Text('Quick scenarios you can run with a crew or solo.'),
           trailing: const Icon(Icons.open_in_new_rounded), onTap: onOpenFire),
-        ListTile(leading: Icon(Icons.medical_services_outlined, color: dark ? DarkModeColors.skillsTeal : LightModeColors.skillsTeal),
+        ListTile(key: const Key('home_training_ideas_ems'), leading: Icon(Icons.medical_services_outlined, color: dark ? DarkModeColors.skillsTeal : LightModeColors.skillsTeal),
           title: const Text('EMSCodeSim · Training library'),
           subtitle: const Text('Targeted practice for EMT and paramedic concepts.'),
           trailing: const Icon(Icons.open_in_new_rounded), onTap: onOpenEms),
