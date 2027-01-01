@@ -288,12 +288,16 @@ class _HomeSectionFrame extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 4),
-          child: Row(
-            children: [
-              Expanded(child: Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900, letterSpacing: -0.1))),
-              if (trailing != null) DefaultTextStyle.merge(style: theme.textTheme.labelLarge?.copyWith(color: cs.primary, fontWeight: FontWeight.w800), child: trailing!),
-            ],
-          ),
+          child: LayoutBuilder(builder: (context, constraints) {
+            final heading = Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900, letterSpacing: -0.1));
+            final action = trailing == null ? null : DefaultTextStyle.merge(
+              style: theme.textTheme.labelLarge?.copyWith(color: cs.primary, fontWeight: FontWeight.w800), child: trailing!);
+            if (action == null) return heading;
+            if (MediaQuery.textScalerOf(context).scale(14) > 19) {
+              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [heading, action]);
+            }
+            return Row(children: [Expanded(child: heading), action]);
+          }),
         ),
         child,
       ],
@@ -343,13 +347,15 @@ class _CareerPriorityCard extends StatelessWidget {
         ])),
         if (hasRequirements && !largeText) ...[const SizedBox(width: 6), percentage()],
       ]),
-      const SizedBox(height: 8),
-      ClipRRect(borderRadius: BorderRadius.circular(999), child: LinearProgressIndicator(
-        value: hasRequirements ? effectivePercent : 0,
-        minHeight: 7, semanticsLabel: 'Career goal progress', semanticsValue: progressLabel,
-        backgroundColor: cs.surfaceContainerHighest.withValues(alpha: 0.55),
-        valueColor: AlwaysStoppedAnimation<Color>(purple),
-      )),
+      if (hasRequirements) ...[
+        const SizedBox(height: 6),
+        ClipRRect(borderRadius: BorderRadius.circular(999), child: LinearProgressIndicator(
+          value: effectivePercent,
+          minHeight: 7, semanticsLabel: 'Career goal progress, $progressLabel',
+          backgroundColor: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+          valueColor: AlwaysStoppedAnimation<Color>(purple),
+        )),
+      ],
     ]);
 
     Widget next() => LayoutBuilder(builder: (context, constraints) {
@@ -375,13 +381,13 @@ class _CareerPriorityCard extends StatelessWidget {
     });
     return _HomeSectionFrame(
       title: showGoal ? 'Career goal' : 'Next best step',
-      trailing: showGoal ? TextButton(onPressed: onViewRoadmap, child: const Text('View Roadmap')) : null,
+      trailing: showGoal ? TextButton(onPressed: onViewRoadmap, style: TextButton.styleFrom(minimumSize: const Size(44, 44), padding: const EdgeInsets.symmetric(horizontal: 8)), child: const Text('View Roadmap')) : null,
       child: Card(margin: EdgeInsets.zero, child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (showGoal) goal(),
           if (showGoal && showNext) ...[
-            const SizedBox(height: 8), Divider(color: cs.outline.withValues(alpha: 0.32)), const SizedBox(height: 7),
+            const SizedBox(height: 6), Divider(color: cs.outline.withValues(alpha: 0.32)), const SizedBox(height: 5),
           ],
           if (showNext) next(),
         ]),
@@ -621,7 +627,7 @@ class _HomeTrainingShortcut extends StatelessWidget {
     final (title, subtitle, accent) = switch (section) {
       HomeSectionType.dailyQuiz => ('EMS Quiz', 'Daily knowledge', dark ? DarkModeColors.actionBlue : LightModeColors.actionBlue),
       HomeSectionType.fireDailyQuiz => ('Fire Quiz', 'Daily practice', dark ? DarkModeColors.opsRed : LightModeColors.opsRed),
-      HomeSectionType.hazmatDailyQuiz => ('HazMat Quiz', 'Awareness & Ops', dark ? DarkModeColors.drivingAmber : LightModeColors.drivingAmber),
+      HomeSectionType.hazmatDailyQuiz => ('HazMat Quiz', 'Awareness & Ops', dark ? DarkModeColors.drivingAmber : LightModeColors.milestonesGold),
       HomeSectionType.districtMappingAcademy => ('District Mapping', 'Street & route drills', dark ? DarkModeColors.skillsTeal : LightModeColors.skillsTeal),
       _ => (section.label, section.description, cs.secondary),
     };

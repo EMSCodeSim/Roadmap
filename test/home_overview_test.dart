@@ -21,9 +21,50 @@ import 'package:firepath/widgets/public_safety_metric_tile.dart';
 
 const _pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
 late Directory _testDocumentsDirectory;
+String? _testFontFamily;
+
+// Keep phone geometry tests offline. Load a system sans-serif fixture when
+// available; fall back to Flutter's deterministic test font on other hosts.
+Future<void> _loadTestFont() async {
+  final paths = <String>[
+    '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+    '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf',
+    '/System/Library/Fonts/Supplemental/Arial.ttf',
+    r'C:\Windows\Fonts\arial.ttf',
+  ];
+  for (final path in paths) {
+    final file = File(path);
+    if (!await file.exists()) continue;
+    final loader = FontLoader('RoadmapTestSans')
+      ..addFont(file.readAsBytes().then(ByteData.sublistView));
+    await loader.load();
+    _testFontFamily = 'RoadmapTestSans';
+    break;
+  }
+}
+
+ThemeData _homeTestTheme({bool dark = false}) => ThemeData(
+  useMaterial3: true,
+  fontFamily: _testFontFamily,
+  colorScheme: dark ? const ColorScheme.dark(
+    primary: DarkModeColors.darkPrimary, secondary: DarkModeColors.darkSecondary,
+    surface: DarkModeColors.darkSurface, tertiary: DarkModeColors.darkTertiary,
+  ) : const ColorScheme.light(
+    primary: LightModeColors.lightPrimary, secondary: LightModeColors.lightSecondary,
+    surface: LightModeColors.lightSurface, tertiary: LightModeColors.lightTertiary,
+  ),
+  textTheme: const TextTheme(
+    titleLarge: TextStyle(fontSize: 22), titleMedium: TextStyle(fontSize: 16),
+    titleSmall: TextStyle(fontSize: 14), bodySmall: TextStyle(fontSize: 12),
+    labelSmall: TextStyle(fontSize: 11), labelLarge: TextStyle(fontSize: 14),
+  ),
+  textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(
+    minimumSize: const Size(0, AppTouchTargets.minButtonHeight))),
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(_loadTestFont);
 
   setUp(() async {
     _testDocumentsDirectory = await Directory.systemTemp.createTemp('roadmap-home-test-');
@@ -127,7 +168,7 @@ void main() {
         ChangeNotifierProvider<AppState>.value(value: app),
         ChangeNotifierProvider(create: (_) => DepartmentInboxController()),
       ],
-      child: MaterialApp(theme: lightTheme, home: Scaffold(
+      child: MaterialApp(theme: _homeTestTheme(), home: Scaffold(
         bottomNavigationBar: const SizedBox(height: 80),
         floatingActionButton: Padding(
           padding: const EdgeInsets.only(bottom: 20),
@@ -151,9 +192,9 @@ void main() {
       final box = tester.getRect(tile);
       expect(box.width, greaterThanOrEqualTo(44));
       expect(box.height, greaterThanOrEqualTo(44));
-      expect(box.bottom, lessThanOrEqualTo(764));
+      expect(box.bottom, lessThanOrEqualTo(764), reason: '$tile is below the phone viewport: $box');
       expect(tile.hitTestable(), findsOneWidget);
-      expect(box.overlaps(tester.getRect(find.byKey(const Key('test_home_fab')))), isFalse);
+      expect(box.overlaps(tester.getRect(find.byKey(const Key('test_home_fab')))), isFalse, reason: '$tile overlaps the floating Quick Add: $box');
     }
     expect(tester.getTopLeft(tiles[0]).dy, tester.getTopLeft(tiles[1]).dy);
     expect(tester.getTopLeft(tiles[2]).dy, tester.getTopLeft(tiles[3]).dy);
@@ -208,7 +249,7 @@ void main() {
         ChangeNotifierProvider<AppState>.value(value: app),
         ChangeNotifierProvider(create: (_) => DepartmentInboxController()),
       ],
-      child: MaterialApp(theme: darkTheme,
+      child: MaterialApp(theme: _homeTestTheme(dark: true),
         builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(2)), child: child!),
         home: VisualHomePage(externalLauncher: (uri) async { opened.add(uri); return true; }),
       ),
@@ -232,7 +273,11 @@ void main() {
     await tester.tap(find.text('Training ideas'));
     await tester.pump(const Duration(milliseconds: 350));
     await tester.scrollUntilVisible(find.text('FireOpsSim · Drill library'), 130, scrollable: scroll);
-    await tester.tap(find.text('FireOpsSim · Drill library'));
+    final fireLibrary = find.text('FireOpsSim · Drill library');
+    await Scrollable.ensureVisible(tester.element(fireLibrary), alignment: 0.5, duration: Duration.zero);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(fireLibrary.hitTestable(), findsOneWidget);
+    await tester.tap(fireLibrary);
     await tester.pump();
     expect(opened.last.toString(), 'https://fireopssim.com/roadmap/');
     expect(tester.takeException(), isNull);

@@ -301,10 +301,14 @@ class _HomeShiftCalendarState extends State<HomeShiftCalendar> with WidgetsBindi
       }
       final deadlineButton = makeDeadlineButton();
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Expanded(child: Text('Shift calendar', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800))),
-          TextButton(onPressed: _openCalendar, child: const Text('View calendar')),
-        ]),
+        LayoutBuilder(builder: (context, constraints) {
+          final heading = Text('Shift calendar', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800));
+          final action = TextButton(onPressed: _openCalendar,
+            style: TextButton.styleFrom(minimumSize: const Size(44, 44), padding: const EdgeInsets.symmetric(horizontal: 8)),
+            child: const Text('View calendar'));
+          if (largeText) return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [heading, action]);
+          return Row(children: [Expanded(child: heading), action]);
+        }),
         Card(margin: EdgeInsets.zero, child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -397,7 +401,7 @@ class _Legend extends StatelessWidget {
   final String label;
   @override
   Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
-    Icon(Icons.circle, color: color, size: 10), const SizedBox(width: 4), Text(label, style: Theme.of(context).textTheme.labelSmall),
+    Icon(Icons.circle, color: color, size: 10), const SizedBox(width: 4), Flexible(child: Text(label, style: Theme.of(context).textTheme.labelSmall)),
   ]);
 }
 
